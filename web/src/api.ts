@@ -78,7 +78,7 @@ export function upload<T>(pad: string, bestand: File, voortgang: (fractie: numbe
 export type Bestand = {
   id: string; soort: 'brochure' | 'foto' | 'plattegrond' | 'logo'; herkomst: 'upload' | 'brochure'; originele_naam: string; mime: string; grootte: number;
   sha256: string; breedte: number | null; hoogte: number | null; pagina: number | null; hoofdstuk: string | null; dubbel_van: string | null; dubbel_reden: string | null;
-  classificatie: { categorie: string; score: number; alternatief: string; controle: boolean; model: string } | null; vervallen: boolean; geupload_op: string;
+  classificatie: { categorie: string; score: number; alternatief: string; controle: boolean; model: string; handmatig?: { door: string; op: string; was: { categorie: string } | null } } | null; vervallen: boolean; geupload_op: string;
 };
 export type Verwerking = { id: string; soort: string; volgnummer: number; status: 'wachtrij' | 'bezig' | 'klaar' | 'mislukt'; aangevraagd_op: string;
   gestart_op: string | null; klaar_op: string | null; duur_ms: number | null; stappen: Record<string, unknown> | null;

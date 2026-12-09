@@ -88,7 +88,12 @@ async function concept(k: Concept) {
   const zonder: { m: Record<string, unknown>; pad: string }[] = [];
   for (const m of fotos) {
     const c = k.classificaties[m.bron];
-    if (c) { const { categorie, score, alternatief, alt_score, marge, controle, model } = c as Record<string, unknown>; m.classificatie = { categorie, score, alternatief, alt_score, marge, controle, model }; hergebruikt++; }
+    if (c) {
+      const { categorie, score, alternatief, alt_score, marge, controle, model } = c as Record<string, unknown>;
+      // Handmatige categorieën die de generator niet kent: luchtfoto → exterieur, detail → overig.
+      const gen = categorie === 'luchtfoto' ? 'exterieur' : categorie === 'detail' ? 'overig' : categorie;
+      m.classificatie = { categorie: gen, score, alternatief, alt_score, marge, controle, model }; hergebruikt++;
+    }
     else zonder.push({ m, pad: join(k.aanlevering, m.bron) });
   }
   if (zonder.length && k.classificeer) {

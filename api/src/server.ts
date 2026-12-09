@@ -21,7 +21,7 @@ import { controleerDomein, geldigNlDomein, legDomeinwens, legZonschaduw, leesKeu
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { leesKantoor, lijstKantoren, maakKantoor, valideerKantoor, wijzigKantoor } from './kantoren.ts';
 import { foutMelding } from './voortgang.ts';
-import { bulkGoedkeuren, conflictVoor, extractieVoor, herstelVerwerkingen, leverAan, overzicht, slaOp, trekIn, vraagVerwerking, wekVerwerker } from './aanlevering.ts';
+import { bulkGoedkeuren, conflictVoor, corrigeerCategorie, extractieVoor, herstelVerwerkingen, leverAan, overzicht, slaOp, trekIn, vraagVerwerking, wekVerwerker } from './aanlevering.ts';
 import { bewerkGegeven } from './gegevens.ts';
 import { bevestigVoorstel, leesHuisstijl, logoUitBrochure, uploadLogo } from './huisstijl.ts';
 import { miniatuur, opslagPad } from './opslag.ts';
@@ -368,6 +368,14 @@ export function bouwApp() {
     if (!UUID.test(req.params.id)) return reply.code(404).send({ fout: 'Bestand niet gevonden' });
     const ok = await alsGebruiker(req.gebruiker, (c) => trekIn(c, req.gebruiker, req.params.id));
     return ok ? { ok } : reply.code(404).send({ fout: 'Bestand niet gevonden of niet in te trekken' });
+  });
+
+  // Fotocategorie handmatig corrigeren (gaat voor op de beeldherkenning).
+  app.put<{ Params: { id: string }; Body: { categorie?: string } }>('/api/bestanden/:id/categorie', { preHandler: vereist('produceren', 'bestand') }, async (req, reply) => {
+    if (!UUID.test(req.params.id)) return reply.code(404).send({ fout: 'Bestand niet gevonden' });
+    const r = await alsGebruiker(req.gebruiker, (c) => corrigeerCategorie(c, req.gebruiker, req.params.id, String(req.body?.categorie ?? '')));
+    if (!r) return reply.code(404).send({ fout: 'Foto niet gevonden' });
+    return 'fout' in r ? reply.code(400).send(r) : r;
   });
 
   // Bestanden tonen: alleen wie het project (of kantoor) mag zien; nooit als uitvoerbare pagina.

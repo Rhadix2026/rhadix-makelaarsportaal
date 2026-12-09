@@ -61,6 +61,21 @@ export async function trekIn(c: pg.PoolClient, gebruiker: string, id: string) {
   return true;
 }
 
+// Fotocategorieën: die van de beeldherkenning, plus twee die alleen handmatig gekozen worden.
+export const FOTOCATEGORIEEN = ['exterieur', 'luchtfoto', 'entree', 'woonkamer', 'keuken', 'slaapkamer', 'werkkamer', 'badkamer', 'buitenruimte', 'omgeving', 'detail', 'overig'] as const;
+/** Handmatige correctie van de fotocategorie. De voorgestelde classificatie blijft bewaard ('was'); een nieuwe classificatie overschrijft dit niet. */
+export async function corrigeerCategorie(c: pg.PoolClient, gebruiker: string, id: string, categorie: string) {
+  if (!(FOTOCATEGORIEEN as readonly string[]).includes(categorie)) return { fout: 'Onbekende categorie' };
+  const b = (await c.query("SELECT classificatie FROM bestand WHERE id = $1 AND soort = 'foto' AND NOT vervallen", [id])).rows[0];
+  if (!b) return null;
+  const oud = b.classificatie ?? {};
+  const voorstel = oud.handmatig?.was ?? (oud.categorie ? { categorie: oud.categorie, score: oud.score ?? null, model: oud.model ?? null } : null);
+  const nieuw = { ...oud, categorie, controle: false, handmatig: { door: gebruiker, op: new Date().toISOString(), was: voorstel } };
+  await c.query('UPDATE bestand SET classificatie = $2 WHERE id = $1', [id, JSON.stringify(nieuw)]);
+  await audit(c, { gebruiker, actie: 'fotocategorie', tabel: 'bestand', id, oud: { categorie: oud.categorie ?? null }, nieuw: { categorie } });
+  return { ok: true, categorie };
+}
+
 /**
  * Dubbele foto's (dHash, zelfde drempel als de generator: ≤ 6 bits verschil). Per groep blijft het
  * beeld met de meeste pixels; bij gelijke kwaliteit gaat de losse foto voor op die uit de brochure.
@@ -230,8 +245,9 @@ async function verwerkUitkomst(c: pg.PoolClient, v: Record<string, any>, uitmap:
     await c.query('UPDATE verwerking SET rapport = $2, controle = $3 WHERE id = $1', [v.id, JSON.stringify(rapport), JSON.stringify(r.controle)]);
   }
   if (r.classificatie?.beschikbaar) {
+    // Een handmatige correctie van de categorie gaat voor: een nieuwe classificatie vervangt die nooit.
     for (const [id, x] of Object.entries(r.classificatie.resultaten as Record<string, object>))
-      await c.query('UPDATE bestand SET classificatie = $2 WHERE id = $1', [id, JSON.stringify({ ...x, model: r.classificatie.model })]);
+      await c.query(`UPDATE bestand SET classificatie = $2 WHERE id = $1 AND NOT coalesce(classificatie ? 'handmatig', false)`, [id, JSON.stringify({ ...x, model: r.classificatie.model })]);
   }
   await bepaalDubbelen(c, v.project_id);
   stappen.classificatie_beschikbaar = r.classificatie?.beschikbaar ?? null;
@@ -307,9 +323,12 @@ export async function overzicht(c: pg.PoolClient, projectId: string) {
     [`${projectId}/%`])).rows;
   const foto = fotokwaliteit(bestanden, await aanleverEisen());
   const makelaar = vergelijkMakelaar(imp?.rapport.gegevens.makelaar?.waarde, kantoor);
+  // Keuzes die nog in behandeling zijn (domeinwens, zon/schaduw): zichtbaar als aandachtspunt, niet blokkerend.
+  const keuzes = Object.fromEntries((await c.query(`SELECT DISTINCT ON (onderwerp) onderwerp, waarde, op FROM besluit
+    WHERE project_id = $1 AND onderwerp IN ('domeinwens', 'zonschaduw') ORDER BY onderwerp, op DESC, id DESC`, [projectId])).rows.map((r) => [r.onderwerp, r]));
   return {
     project, kantoor, bestanden, verwerkingen, gegevens, teksten, aanleveringen, brochure_logo: brochureLogo, fotokwaliteit: foto, makelaar,
-    meldingen: meldingen({ gegevens, project, imp, foto, makelaar }),
+    meldingen: meldingen({ gegevens, project, imp, foto, makelaar, keuzes }),
     import: imp && {
       id: imp.id, volgnummer: imp.volgnummer, bron: imp.rapport.bron ?? null, sha256: imp.rapport.sha256 ?? null, klaar_op: imp.klaar_op, duur_ms: imp.duur_ms, stappen: imp.stappen, generator_commit: imp.generator_commit,
       paginas: imp.rapport.paginas, telling: imp.rapport.telling, hoofdstukken: imp.rapport.hoofdstukken, ontbreekt: imp.rapport.ontbreekt,

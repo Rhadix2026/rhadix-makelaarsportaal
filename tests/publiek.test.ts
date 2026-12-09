@@ -90,3 +90,51 @@ test('zon/schaduw: interne plaatshouder vóór contact, alleen bij een aanvraag,
   assert.equal(metInternePlaatshouder(uit, { gewenst: true, adres: null, foto: null, op: '2026-11-20T12:00:00Z', door: null }), uit, 'niet dubbel');
   assert.doesNotMatch(uit, /zonuren:\s*\d|\d+\s*uur zon/i, 'geen fictieve berekening');
 });
+
+// ── Meerdere objectdelen, afgeleide gegevens en fase-afhankelijke meldingen (generiek, verzonnen gegevens) ──
+import { kandidaten } from '../api/src/gegevens.ts';
+import { fotokwaliteit, meldingen } from '../api/src/beoordeling.ts';
+import { nietBlokkerendVoorIntern } from '../api/src/fasen.ts';
+
+test('navigatie: per objectdeel één link met de naam van het deel; koppen ongewijzigd', () => {
+  const md = ['# hoofdstuk beschrijving', 'nav: Beschrijving', 'titel: Beschrijving', '',
+    '# hoofdstuk bg-9', 'nav: Begane grond Teststraat', 'titel: Indeling begane grond Teststraat 9', '',
+    '# hoofdstuk ev-9', 'nav: Eerste verdieping', 'titel: Indeling eerste verdieping Teststraat 9', '',
+    '# hoofdstuk bg-9a', 'nav: Begane grond Teststraat', 'titel: Indeling begane grond Teststraat 9a', '',
+    '# hoofdstuk bijgebouwen', 'nav: Bijgebouwen', 'titel: Bijgebouwen', ''].join('\n');
+  const delen = [{ naam: 'Teststraat 9', hoofdstukken: ['bg-9', 'ev-9'] }, { naam: 'Teststraat 9a', hoofdstukken: ['bg-9a'] }];
+  const r = navigatieVoorKopers(md, 'Proefdorp', delen);
+  const navs = r.md.split('\n').filter((x) => x.startsWith('nav:'));
+  assert.deepEqual(navs, ['nav: Beschrijving', 'nav: Teststraat 9', 'nav: Teststraat 9a', 'nav: Bijgebouwen']);
+  assert.ok(r.md.includes('titel: Indeling eerste verdieping Teststraat 9'));
+  // Eén objectdeel: niets bijzonders.
+  assert.equal(navigatieVoorKopers(md, 'Proefdorp', [delen[0]]).md, navigatieVoorKopers(md, 'Proefdorp').md);
+});
+
+test('kandidaten: objectnaam, woningtype uit de omschrijving en adres uit de PDF-titel', () => {
+  const k = kandidaten({ gegevens: {
+    adres: { waarde: { straat: 'Teststraat 9 & 9a', postcode: null, plaats: 'Proefdorp' }, pagina: null as unknown as number, zekerheid: 'middel', bron: 'titel in de PDF-eigenschappen' } as never,
+    objectnaam: { waarde: 'Erve Proefhof', pagina: 3, zekerheid: 'middel' },
+    woningtype_tekst: { waarde: 'woonboerderij', pagina: 3 },
+  }, feiten: [] });
+  const v = (s: string) => k.find((x) => x.sleutel === s);
+  assert.equal(v('adres')?.waarde, 'Teststraat 9 & 9a');
+  assert.equal(v('adres')?.bron, 'brochure (titel in de PDF-eigenschappen)');
+  assert.equal(v('objectnaam')?.waarde, 'Erve Proefhof');
+  assert.equal(v('woningtype')?.waarde, 'boerderij');
+  assert.equal(v('woningtype')?.zekerheid, 'middel');
+});
+
+test('ontbrekend adres en keuzes in behandeling blokkeren het interne concept niet', () => {
+  const leeg = (sleutel: string, label: string) => ({ sleutel, label, vastgelegd: null, extractie: null, signalen: [] }) as never;
+  const m = meldingen({ gegevens: [leeg('adres', 'Straat en huisnummer'), leeg('plaats', 'Plaats')], project: { profiel: 'landgoed', domein: null },
+    imp: { rapport: { gegevens: {} }, controle: { fouten: ["woning.json: 'adres' ontbreekt", "woning.json: 'plaats' ontbreekt"], waarschuwingen: [] } },
+    foto: fotokwaliteit([], { goedeBreedte: 1600, minimaleBreedte: 800, heroBreedte: 1600 } as never), makelaar: [],
+    keuzes: { zonschaduw: { waarde: { gewenst: true }, op: '2026-12-09' }, domeinwens: { waarde: { domein: 'voorbeeld.nl', uitkomst: { status: 'beschikbaar' } }, op: '2026-12-09' } } });
+  assert.equal(m.filter((x) => x.niveau === 'blokkerend').length, 0);
+  assert.ok(m.some((x) => x.titel === 'Ontbreekt: Straat en huisnummer' && x.actie === 'publicatie'));
+  assert.ok(m.some((x) => /Zon- en schaduw/.test(x.titel) && x.niveau === 'aandacht'));
+  assert.ok(m.some((x) => /Domeinwens voorbeeld\.nl/.test(x.titel) && x.niveau === 'aandacht'));
+  assert.ok(nietBlokkerendVoorIntern("woning.json: 'adres' ontbreekt", false));
+  assert.ok(!nietBlokkerendVoorIntern("woning.json: 'profiel' ontbreekt", false), 'andere generatorfouten blijven blokkeren');
+});

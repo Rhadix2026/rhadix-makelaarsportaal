@@ -3,7 +3,11 @@
 // blokkeert het daarom niet, maar blijft als aandachtspunt zichtbaar.
 
 /** Generatormeldingen (controleerAanlevering) die alleen vóór publicatie verplicht zijn. */
-export const VOOR_PUBLICATIE = /rechten\.bevestigd ontbreekt/;
+export const VOOR_PUBLICATIE = /rechten\.bevestigd ontbreekt|woning\.json: '(adres|plaats)' ontbreekt/;
+
+/** Interne plaatshouder in het afgeschermde concept voor een (nog) ontbrekend adres of ontbrekende plaats; nooit publiceerbaar. */
+export const PLAATSHOUDER_ADRES = '[adres nog niet vastgelegd]';
+export const PLAATSHOUDER_PLAATS = '[plaats nog niet vastgelegd]';
 
 // Homepagefoto (openingsbeeld). De generator vraagt voor een brochure minstens één liggende foto van
 // 1200 px. Brochurefoto's zijn vaak net kleiner (bv. 1181 px). Voor het interne concept mag daarom ook een

@@ -19,7 +19,7 @@ import { laatsteImport, overzicht } from './aanlevering.ts';
 import { opslagPad } from './opslag.ts';
 import { deelControleIn } from './indeling.ts';
 import { navigatieVoorKopers, publiekeNaam, tijdelijkAdres } from './publiek.ts';
-import { HERO_MINIMUM, kiesbaarAlsOpeningsbeeld, nietBlokkerendVoorIntern } from './fasen.ts';
+import { HERO_MINIMUM, kiesbaarAlsOpeningsbeeld, nietBlokkerendVoorIntern, PLAATSHOUDER_ADRES, PLAATSHOUDER_PLAATS } from './fasen.ts';
 
 type Rij = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 
@@ -37,6 +37,9 @@ export async function vingerafdruk(c: pg.PoolClient, projectId: string) {
 const csvRij = (...w: (string | undefined | null)[]) => w.map((x) => (x ?? '').replace(/[;\n]/g, ' ')).join(';');
 
 /** Database → aanleveringsmap in het formaat van de generator (het contract voor stap 6). */
+/** Map voor foto's zonder betrouwbaar hoofdstuk: de generator toont ze alleen in de fotogalerij ('Alle foto's'). */
+export const GALERIJ = 'fotogalerij';
+
 export async function exporteer(c: pg.PoolClient, projectId: string, map: string) {
   const o = await overzicht(c, projectId);
   if (!o) throw new Error('project niet gevonden');
@@ -55,7 +58,9 @@ export async function exporteer(c: pg.PoolClient, projectId: string, map: string
   const titel = (id: string) => hoofdstukken.find((h) => h.id === id)?.titel ?? id;
   const adres = [p.adres, p.plaats].filter(Boolean).join(' in ');
   // De projectnaam (p.naam) is intern en gaat nooit naar de website: overal de publieke naam (objectadres).
-  const naam = publiekeNaam(p);
+  // Objectnaam (bv. 'Erve …') uit de vastgelegde gegevens, als die is overgenomen of ingevoerd; anders het adres.
+  const objectnaam = o.gegevens.find((g: Rij) => g.sleutel === 'objectnaam' && g.vastgelegd && g.vastgelegd.status !== 'afgewezen')?.vastgelegd.waarde ?? null;
+  const naam = publiekeNaam({ ...p, objectnaam });
 
   // Foto's: de volgorde en het hoofdstuk van de brochure; een losse foto neemt de plaats in van
   // het brochurebeeld dat hij vervangt. Losse foto's zonder tegenhanger komen achteraan.
@@ -71,7 +76,14 @@ export async function exporteer(c: pg.PoolClient, projectId: string, map: string
     const vervanger = losse.find((x: Rij) => x.id === b.dubbel_van);
     if (vervanger && !geplaatst.has(vervanger.id)) { reeks.push({ b: vervanger, hoofdstuk: b.hoofdstuk }); geplaatst.add(vervanger.id); }
   }
-  for (const x of losse.filter((x: Rij) => !x.dubbel_van && !geplaatst.has(x.id))) reeks.push({ b: x, hoofdstuk: hoofdstukken[0]?.id ?? 'fotos-los' });
+  // Losse foto's zonder tegenhanger in de brochure: niet willekeurig in het eerste hoofdstuk, maar in de
+  // fotogalerij ('Alle foto's'). Alleen een betrouwbare koppeling plaatst ze in een hoofdstuk: de beeldherkenning
+  // zegt 'omgeving' zonder twijfel en er is precies één omgevingshoofdstuk.
+  const omgeving = (imp.rapport.hoofdstukken as { id: string; soort?: string }[]).filter((h) => h.soort === 'omgeving');
+  for (const x of losse.filter((x: Rij) => !x.dubbel_van && !geplaatst.has(x.id))) {
+    const c = x.classificatie;
+    reeks.push({ b: x, hoofdstuk: c?.categorie === 'omgeving' && !c.controle && omgeving.length === 1 ? omgeving[0].id : GALERIJ });
+  }
   const rijen = ['bestand;alt;bijschrift;hero;publiceren;focus'];
   const bestanden: { pad: string; id: string }[] = [];
   reeks.forEach(({ b, hoofdstuk }, i) => {
@@ -92,7 +104,7 @@ export async function exporteer(c: pg.PoolClient, projectId: string, map: string
   }
   writeFileSync(join(map, 'fotos.csv'), rijen.join('\n') + '\n');
   // Navigatie en koppen begrijpelijk voor kopers (uit de bestaande koppen; niets verzonnen).
-  const nav = navigatieVoorKopers(readFileSync(join(importMap, 'teksten.md'), 'utf8'), p.plaats);
+  const nav = navigatieVoorKopers(readFileSync(join(importMap, 'teksten.md'), 'utf8'), p.plaats, imp.rapport.objectdelen ?? []);
   writeFileSync(join(map, 'teksten.md'), nav.md);
 
   // Logo: dat van het kantoor, anders het logo uit de brochure.
@@ -121,7 +133,9 @@ export async function exporteer(c: pg.PoolClient, projectId: string, map: string
   const disclaimer = vast.find((g: Rij) => g.sleutel === 'disclaimer')?.vastgelegd.waarde;
   const telefoon = k.telefoon as string | null;
   const woning = {
-    slug: p.slug, naam, adres: p.adres ?? undefined, ...(p.postcode ? { postcode: p.postcode } : {}), plaats: p.plaats ?? undefined,
+    // Ontbreekt adres of plaats, dan een herkenbare interne plaatshouder (niets verzonnen); de controle meldt het als
+    // verplicht vóór publicatie.
+    slug: p.slug, naam, adres: p.adres || PLAATSHOUDER_ADRES, ...(p.postcode ? { postcode: p.postcode } : {}), plaats: p.plaats || PLAATSHOUDER_PLAATS,
     ...(p.profiel ? { profiel: p.profiel } : {}),
     ...(huisstijl ? { huisstijl } : {}),
     makelaar: { naam: k.merknaam, ...(k.adresregels?.length ? { adresregels: k.adresregels } : {}), ...(telefoon ? { telefoon, telefoon_int: '+31' + telefoon.replace(/\D/g, '').replace(/^31/, '').replace(/^0/, '') } : {}),
@@ -300,7 +314,9 @@ export async function beoordeling(c: pg.PoolClient, projectId: string) {
       : `${telling.overgenomen} gegeven(s) nog niet beoordeeld; ze gaan als onbevestigd mee in het concept.`, false),
     punt(2, 'terminologie', 'Terminologische afwijkingen beoordeeld', telling.opgelost - telling.inhoudelijk_opgelost === telling.tegenstrijdig - telling.inhoudelijk,
       'Beoordeel de mogelijke terminologische afwijking(en).', false),
-    punt(2, 'verplicht', 'Straat, huisnummer en plaats vastgelegd', ['adres', 'plaats'].every((s) => g.some((x) => x.sleutel === s && x.vastgelegd && x.vastgelegd.status !== 'afgewezen')), 'Vul straat, huisnummer en plaats aan.'),
+    // Fase-afhankelijk: zonder adres krijgt het interne concept een interne plaatshouder; vóór publicatie verplicht.
+    punt(2, 'verplicht', 'Straat, huisnummer en plaats vastgelegd', ['adres', 'plaats'].every((s) => g.some((x) => x.sleutel === s && x.vastgelegd && x.vastgelegd.status !== 'afgewezen')),
+      'Nog niet volledig: het interne concept toont een interne plaatshouder. Vóór publicatie verplicht; vul het aan in de studio.', false),
     // Fase-afhankelijk: het interne concept is afgeschermd en wordt niet gepubliceerd. Publicatierechten en het
     // definitieve domein blokkeren het daarom niet; vóór publicatie zijn beide verplicht.
     punt(3, 'rechten', 'Publicatierechten foto\'s en teksten bevestigd', !!p.rechten?.bevestigd,
@@ -324,7 +340,8 @@ export async function beoordeling(c: pg.PoolClient, projectId: string) {
     const open = punten.filter((x) => !x.ok && x.verplicht).length;
     const aanbevolen = punten.filter((x) => !x.ok && !x.verplicht).length;
     const eerder = checklist.filter((x) => x.fase < n && x.verplicht).every((x) => x.ok);
-    return { open, aanbevolen, status: open === 0 ? 'gereed' : eerder ? 'open' : 'wacht' };
+    // Een fase is pas gereed als de eerdere fasen dat ook zijn (een fase zonder eigen verplichte punten wacht op de vorige).
+    return { open, aanbevolen, status: !eerder ? 'wacht' : open === 0 ? 'gereed' : 'open' };
   };
   const fasen = [
     { nr: 1, naam: 'Aanlevering', ...faseStatus(1) },

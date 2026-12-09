@@ -83,6 +83,7 @@ export function meldingen(o: {
   gegevens: (GegevenRegel & { signalen: Signaal[] })[]; project: { profiel: string | null; domein: string | null };
   imp: null | { rapport: Record<string, any>; controle: { fouten: string[]; waarschuwingen: string[] } | null }; // eslint-disable-line @typescript-eslint/no-explicit-any
   foto: ReturnType<typeof fotokwaliteit>; makelaar: ReturnType<typeof vergelijkMakelaar>;
+  keuzes?: Record<string, { waarde: Record<string, any> | null; op: string | Date }>; // eslint-disable-line @typescript-eslint/no-explicit-any
 }): Melding[] {
   const m: Melding[] = [];
   const add = (niveau: Niveau, titel: string, tekst?: string, sleutel?: string) => m.push({ niveau, actie: ACTIE[niveau], titel, ...(tekst ? { tekst } : {}), ...(sleutel ? { sleutel } : {}) });
@@ -96,7 +97,8 @@ export function meldingen(o: {
     if (g.vastgelegd?.besluit) add('info', `Besloten: ${g.label} = ${g.vastgelegd.waarde}${g.vastgelegd.eenheid ? ` ${g.vastgelegd.eenheid}` : ''}`, `Motivering: ${g.vastgelegd.besluit.motivering}`, g.sleutel);
   }
   const leeg = (x: GegevenRegel) => !x.vastgelegd || x.vastgelegd.status === 'afgewezen';
-  for (const g of o.gegevens.filter((x) => leeg(x) && ['adres', 'plaats'].includes(x.sleutel))) add('blokkerend', `Ontbreekt: ${g.label}`, 'Verplicht voor de woningwebsite; vul het handmatig aan.', g.sleutel);
+  // Fase-afhankelijk: het interne concept krijgt een duidelijke interne plaatshouder (niets verzonnen); vóór publicatie verplicht.
+  for (const g of o.gegevens.filter((x) => leeg(x) && ['adres', 'plaats'].includes(x.sleutel))) add('aandacht', `Ontbreekt: ${g.label}`, 'Verplicht vóór publicatie; vul het aan in de studio. Het interne concept toont een interne plaatshouder en wordt er niet door geblokkeerd.', g.sleutel);
   for (const g of o.gegevens.filter((x) => !x.vastgelegd && !['adres', 'plaats'].includes(x.sleutel))) add('aandacht', `Ontbreekt: ${g.label}`, 'Niet in de brochure gevonden.', g.sleutel);
   if (!o.project.profiel) add('blokkerend', 'Presentatieprofiel nog niet gekozen', o.imp.rapport.gegevens?.profiel ? `Voorstel uit de brochure: '${o.imp.rapport.gegevens.profiel.waarde}'.` : undefined);
   for (const f of o.imp.controle?.fouten ?? []) {
@@ -104,8 +106,16 @@ export function meldingen(o: {
     if (/rechten\.bevestigd/.test(f)) add('aandacht', 'Publicatierechten nog niet bevestigd', 'Verplicht vóór publicatie: bevestig dat foto\'s en teksten gepubliceerd mogen worden. Blokkeert het interne concept niet.');
     else if (/site\.canonical/.test(f)) { if (!o.project.domein) add('aandacht', 'Definitief websiteadres nog niet vastgelegd', 'Verplicht vóór publicatie; het interne concept krijgt een tijdelijk adres.'); }
     else if (/geen liggende foto/.test(f)) add('blokkerend', 'Geen geschikt openingsbeeld', f.replace(/^.*?: /, ''));
+    else if (/woning\.json: '(adres|plaats)' ontbreekt/.test(f)) { /* al gemeld als 'Ontbreekt' (aandacht, vóór publicatie) */ }
     else add('blokkerend', 'Controle generator', f);
   }
+  // Keuzes in behandeling: nooit blokkerend voor het interne concept.
+  const zon = o.keuzes?.zonschaduw?.waarde;
+  if (zon?.gewenst) add('aandacht', 'Zon- en schaduwvisualisatie: in behandeling',
+    'Aangevraagd. De simulatie is nog niet aan de websitegenerator gekoppeld; het afgeschermde concept toont een interne plaatshouder. Rhadix werkt dit uit; de makelaar hoeft niets aan te leveren.');
+  const wens = o.keuzes?.domeinwens?.waarde;
+  if (wens?.domein && !o.project.domein) add('aandacht', `Domeinwens ${wens.domein}: nog niet geregistreerd`,
+    `${wens.uitkomst?.status ? `Beschikbaarheid bij de laatste controle: ${wens.uitkomst.status} (${wens.uitkomst.bron ?? 'register'}). ` : ''}Registratie en het definitieve websiteadres alleen na afzonderlijke toestemming, vóór publicatie.`);
   const onzeker = o.gegevens.filter((g) => g.signalen.includes('onzeker'));
   if (onzeker.length) add('aandacht', `${onzeker.length} gegeven${onzeker.length === 1 ? '' : 's'} met lagere zekerheid`, `Afzonderlijk controleren: ${lijst(onzeker.map((g) => g.label))}.`);
   const open = o.gegevens.filter((g) => g.vastgelegd?.status === 'overgenomen');

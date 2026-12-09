@@ -272,6 +272,7 @@ code, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-
 .foto figcaption { padding: 8px; }
 .foto .chip { font-size: 13px; padding: 2px 7px; color: #374151; }
 .foto-dubbel { opacity: .55; }
+.foto .foto-categorie { margin-top: 6px; width: 100%; font-size: 13px; padding: 3px 6px; border-radius: 6px; border: 1px solid var(--rand); background: var(--achtergrond); color: #374151; }
 .chip-let-op, .foto .chip-let-op { background: var(--amber-licht); border-color: #fcd34d; color: #92400e; }
 .meldingen { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
 .meldingen li { font-size: 14px; color: var(--tekst2); padding: 8px 12px; border-radius: var(--radius); background: var(--achtergrond); border-left: 3px solid var(--rand2); }

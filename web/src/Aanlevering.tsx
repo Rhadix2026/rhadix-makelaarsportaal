@@ -10,8 +10,11 @@ import { useActiviteit } from './onderdelen/activiteit.ts';
 import { Fasebalk, useBeoordeling } from './Beoordeling.tsx';
 import { useRechten } from './onderdelen/rechten.ts';
 
-const CATEGORIE: Record<string, string> = { exterieur: 'Buitenzijde', entree: 'Entree', woonkamer: 'Woonkamer', keuken: 'Keuken', slaapkamer: 'Slaapkamer',
-  werkkamer: 'Werkkamer', badkamer: 'Sanitair', buitenruimte: 'Buitenruimte', omgeving: 'Omgeving', overig: 'Overig' };
+const CATEGORIE: Record<string, string> = { exterieur: 'Buitenzijde', luchtfoto: 'Luchtfoto', entree: 'Entree', woonkamer: 'Woonkamer', keuken: 'Keuken', slaapkamer: 'Slaapkamer',
+  werkkamer: 'Werkkamer', badkamer: 'Sanitair', buitenruimte: 'Buitenruimte', omgeving: 'Omgeving', detail: 'Detail', overig: 'Overig' };
+// Hoofdgroepen voor het overzicht (interieur, exterieur, luchtfoto, omgeving, details).
+const GROEP: Record<string, string> = { exterieur: 'exterieur', buitenruimte: 'exterieur', luchtfoto: 'luchtfoto', omgeving: 'omgeving', detail: 'details', overig: 'overig',
+  entree: 'interieur', woonkamer: 'interieur', keuken: 'interieur', slaapkamer: 'interieur', werkkamer: 'interieur', badkamer: 'interieur' };
 const SOORT_BEELD: Record<string, string> = { foto: "foto's", plattegrond: 'plattegronden', logo: 'logo', 'logo-klein': 'kleine logo\'s', partnerlogo: 'partnerlogo\'s',
   dubbel: 'dubbel in de PDF', kadaster: 'kadasterkaart', kaart: 'kaart', uitgesloten: 'uitgesloten', achtergrond: 'achtergrond', qr: 'QR-code', tekening: 'tekening', decor: 'decor' };
 
@@ -176,7 +179,7 @@ function WoningtypeKeuze({ doe }: { doe: (w: string) => void }) {
 }
 
 // ── Foto's ─────────────────────────────────────────────────────────────────
-function Foto({ b, beheer, intrekken, naamVan, norm }: { b: Bestand; beheer: boolean; intrekken: (id: string) => void; naamVan: (id: string) => string; norm?: number }) {
+function Foto({ b, beheer, intrekken, naamVan, norm, corrigeer }: { b: Bestand; beheer: boolean; intrekken: (id: string) => void; naamVan: (id: string) => string; norm?: number; corrigeer?: (id: string, categorie: string) => void }) {
   const c = b.classificatie;
   const onder = norm && b.breedte && b.hoogte && Math.max(b.breedte, b.hoogte) < norm;
   return (
@@ -186,8 +189,13 @@ function Foto({ b, beheer, intrekken, naamVan, norm }: { b: Bestand; beheer: boo
         <div className="chips">
           <span className="chip" title={b.originele_naam}>{b.herkomst === 'upload' ? kortNaam(b.originele_naam, 'losse foto', 22) : `brochure p. ${b.pagina}`}</span>
           <span className={`chip${onder && !b.dubbel_van ? ' chip-let-op' : ''}`} title={onder ? `Onder de publicatienorm van ${norm} px` : undefined}>{b.breedte}×{b.hoogte}{onder && !b.dubbel_van ? ' · te klein' : ''}</span>
-          {c && <span className={`chip${c.controle ? ' chip-let-op' : ''}`} title={`${c.model}; score ${c.score?.toFixed?.(2)}`}>{CATEGORIE[c.categorie] ?? c.categorie}{c.controle ? ' ?' : ''}</span>}
+          {c && !(beheer && corrigeer && !b.dubbel_van) && <span className={`chip${c.controle ? ' chip-let-op' : ''}`} title={c.handmatig ? 'Handmatig gecorrigeerd' : `${c.model}; score ${c.score?.toFixed?.(2)}`}>{CATEGORIE[c.categorie] ?? c.categorie}{c.controle ? ' ?' : ''}{c.handmatig ? ' ✓' : ''}</span>}
         </div>
+        {c && beheer && corrigeer && !b.dubbel_van && <select className={`foto-categorie${c.controle ? ' chip-let-op' : ''}`} aria-label="Categorie van deze foto" value={c.categorie}
+          title={c.handmatig ? `Handmatig gecorrigeerd${c.handmatig.was?.categorie ? ` (voorstel was: ${CATEGORIE[c.handmatig.was.categorie] ?? c.handmatig.was.categorie})` : ''}` : c.controle ? 'Voorstel van de beeldherkenning; controleren' : 'Voorstel van de beeldherkenning'}
+          onChange={(e) => corrigeer(b.id, e.target.value)}>
+          {Object.entries(CATEGORIE).map(([k, v]) => <option key={k} value={k}>{v}{k === c.categorie && c.controle ? ' ?' : ''}{k === c.categorie && c.handmatig ? ' ✓' : ''}</option>)}
+        </select>}
         {b.dubbel_van && <div className="bron">Niet gebruikt: dubbel van {naamVan(b.dubbel_van)} (betere kwaliteit)</div>}
         {beheer && b.herkomst === 'upload' && <button type="button" className="tekstknop" onClick={() => intrekken(b.id)}>Uit aanlevering halen</button>}
       </figcaption>
@@ -420,7 +428,16 @@ export function AanleverScherm({ id, ik }: { id: string; ik: Ik }) {
         {!fotos.length ? <p className="stat-sub" style={{ marginTop: 0 }}>Nog geen foto's. Zonder losse foto's worden de foto's uit de brochure gebruikt.</p> : <>
           <p className="stat-sub" style={{ marginTop: 0 }}>{losse.length ? 'Losse foto\'s gaan voor op hetzelfde beeld uit de brochure; een brochurefoto zonder losse tegenhanger blijft in gebruik.' : 'Er zijn geen losse foto\'s: de foto\'s uit de brochure worden gebruikt.'}
             {' '}Dubbele beelden worden herkend en niet gebruikt.{fotos.some((f) => f.classificatie) ? ' De indeling per ruimte is een voorstel van de lokale beeldherkenning; een vraagteken betekent: controleren.' : ''}</p>
+          {fotos.some((f) => f.classificatie) && (() => {
+            const actief = fotos.filter((f) => f.classificatie && !f.dubbel_van);
+            const per = new Map<string, number>();
+            for (const f of actief) { const g = GROEP[f.classificatie!.categorie] ?? 'overig'; per.set(g, (per.get(g) ?? 0) + 1); }
+            const controle = actief.filter((f) => f.classificatie!.controle && !f.classificatie!.handmatig).length;
+            return <p className="stat-sub">Indeling: {['interieur', 'exterieur', 'luchtfoto', 'omgeving', 'details', 'overig'].filter((g) => per.get(g)).map((g) => `${g} ${per.get(g)}`).join(' · ')}
+              {controle ? ` · ${controle} te controleren (vraagteken; blokkeert niets)` : ''}. {beheer ? 'Corrigeer de categorie per foto met de keuzelijst; een correctie blijft behouden bij een nieuwe verwerking.' : ''}</p>;
+          })()}
           <div className="fotoraster">{fotos.map((b) => <Foto key={b.id} b={b} beheer={beheer} naamVan={naamVan} norm={fk.norm.goed}
+            corrigeer={(bid, categorie) => void handeling(() => api(`/api/bestanden/${bid}/categorie`, { methode: 'PUT', data: { categorie } }), 'Categorie aangepast.')}
             intrekken={(bid) => void handeling(() => api(`/api/bestanden/${bid}`, { methode: 'DELETE' }))} />)}</div>
         </>}
         {plattegronden.length > 0 && <>

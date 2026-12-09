@@ -30,7 +30,10 @@ type Hoofdstuk = { id: string; regel: number; nav: number | null; titel: number 
  *  - een afgebroken kop ("Wonen in") → kop "Wonen in de omgeving van <plaats>", navigatie "Omgeving".
  * Overige koppen blijven ongewijzigd.
  */
-export function navigatieVoorKopers(md: string, plaats?: string | null) {
+/** Een zelfstandig deel van het object (bv. één van twee woningen op één erf), zoals de import het herkent. */
+export type Objectdeel = { naam: string; huisnummer?: string; hoofdstukken: string[] };
+
+export function navigatieVoorKopers(md: string, plaats?: string | null, objectdelen: Objectdeel[] = []) {
   const r = md.split('\n');
   const hs: Hoofdstuk[] = [];
   let h: Hoofdstuk | null = null;
@@ -55,8 +58,15 @@ export function navigatieVoorKopers(md: string, plaats?: string | null) {
       wijzigingen.push({ hoofdstuk: x.id, was: `${veld}: ${oud}`, wordt: `${veld}: ${nieuw}` });
     }
   };
+  // Meerdere objectdelen (bv. twee woningen op één erf): per deel één navigatielink met de naam van het deel
+  // ('Straat 4', 'Straat 4a') op het eerste hoofdstuk; de volgende hoofdstukken van hetzelfde deel krijgen geen
+  // eigen link en zijn via dat deel bereikbaar. De koppen blijven ongewijzigd (die noemen de verdieping al).
+  const deelVan = new Map<string, { deel: Objectdeel; eerste: boolean }>();
+  if (objectdelen.length > 1) for (const d of objectdelen) d.hoofdstukken.forEach((id, i) => deelVan.set(id, { deel: d, eerste: i === 0 }));
   let vorigDeel: string | null = null;
   for (const x of hs) {
+    const od = deelVan.get(x.id);
+    if (od) { zet(x, 'nav', od.eerste ? od.deel.naam : null); vorigDeel = null; continue; }
     const titel = waarde(x.titel);
     const deel = titel.match(DEEL)?.[1]?.toLowerCase() ?? null;
     const kaal = titel.match(VERDIEPING);

@@ -38,9 +38,10 @@ type Rapport = {
 /** De gegevens die de brochure-import heeft gevonden, als kandidaat per sleutel. */
 export function kandidaten(r: Rapport): Kandidaat[] {
   const uit: Kandidaat[] = [];
-  const a = r.gegevens.adres as { waarde: { straat?: string; postcode?: string | null; plaats?: string | null }; pagina?: number; zekerheid?: string } | undefined;
+  const a = r.gegevens.adres as { waarde: { straat?: string; postcode?: string | null; plaats?: string | null }; pagina?: number | null; zekerheid?: string; bron?: string; toelichting?: string } | undefined;
   if (a) {
-    const bron = `brochure p. ${a.pagina}`;
+    // Bron: de pagina, of (zonder pagina) de herkomst die de import opgeeft, bv. de titel in de PDF-eigenschappen.
+    const bron = a.pagina != null ? `brochure p. ${a.pagina}` : `brochure (${a.bron ?? 'documenteigenschappen'})`;
     if (a.waarde.straat) uit.push({ sleutel: 'adres', label: BASIS.adres, waarde: a.waarde.straat, bron, zekerheid: a.zekerheid });
     if (a.waarde.postcode) uit.push({ sleutel: 'postcode', label: BASIS.postcode, waarde: normaliseerPostcode(a.waarde.postcode) ?? a.waarde.postcode, bron, zekerheid: a.zekerheid });
     if (a.waarde.plaats) uit.push({ sleutel: 'plaats', label: BASIS.plaats, waarde: a.waarde.plaats, bron, zekerheid: a.zekerheid });
@@ -48,6 +49,13 @@ export function kandidaten(r: Rapport): Kandidaat[] {
   const soort = r.feiten.find((f) => f.sleutel === 'soort');
   const type = soort && woningtypeUit(String(soort.waarde));
   if (soort && type) uit.push({ sleutel: 'woningtype', label: BASIS.woningtype, waarde: type, bron: `${soort.bron}: '${soort.waarde}'`, zekerheid: 'middel', toelichting: 'afgeleid uit de soort woning' });
+  // Zonder 'soort woning' in de kenmerken: het type dat de omschrijving noemt (afgeleid, zekerheid middel).
+  const tekst = r.gegevens.woningtype_tekst as { waarde: string; pagina?: number; toelichting?: string } | undefined;
+  const type2 = !type && tekst && woningtypeUit(String(tekst.waarde));
+  if (tekst && type2) uit.push({ sleutel: 'woningtype', label: BASIS.woningtype, waarde: type2, bron: `brochure p. ${tekst.pagina}: '${tekst.waarde}'`, zekerheid: 'middel', toelichting: tekst.toelichting ?? 'afgeleid uit de omschrijving' });
+  // Objectnaam (eigennaam van het object, bv. 'Erve …'): afgeleid uit de brochuretekst.
+  const on = r.gegevens.objectnaam as { waarde: string; pagina?: number; zekerheid?: string; toelichting?: string } | undefined;
+  if (on) uit.push({ sleutel: 'objectnaam', label: 'Objectnaam', waarde: on.waarde, bron: `brochure p. ${on.pagina}`, zekerheid: on.zekerheid ?? 'middel', toelichting: on.toelichting });
   for (const f of r.feiten) uit.push({ sleutel: `feit.${f.sleutel}`, label: f.label, waarde: f.waarde, eenheid: f.eenheid ?? null, bron: f.bron,
     zekerheid: f.zekerheid, verificatie: f.verificatie, toelichting: f.toelichting });
   const d = r.gegevens.disclaimer as { waarde: string; pagina?: number } | undefined;
