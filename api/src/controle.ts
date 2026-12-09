@@ -18,7 +18,8 @@ import { generatorCommit, generatorModule, generatorVersie, huisstijlFuncties, p
 import { laatsteImport, overzicht } from './aanlevering.ts';
 import { opslagPad } from './opslag.ts';
 import { deelControleIn } from './indeling.ts';
-import { navigatieVoorKopers, publiekeNaam, tijdelijkAdres } from './publiek.ts';
+import { publiekeNaam, tijdelijkAdres } from './publiek.ts';
+import { fotoBasis, leesRedactie, pasFotosToe, pasTekstenToe } from './redactie.ts';
 import { HERO_MINIMUM, kiesbaarAlsOpeningsbeeld, nietBlokkerendVoorIntern, PLAATSHOUDER_ADRES, PLAATSHOUDER_PLAATS } from './fasen.ts';
 
 type Rij = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -31,15 +32,14 @@ export async function vingerafdruk(c: pg.PoolClient, projectId: string) {
   const b = (await c.query('SELECT id, sha256, dubbel_van FROM bestand WHERE project_id = $1 AND NOT vervallen ORDER BY id', [projectId])).rows;
   const k = (await c.query('SELECT merknaam, telefoon, email, website, adresregels, merkkleur, detailkleur, logo_id FROM kantoor WHERE id = $1', [p?.kantoor_id])).rows[0];
   const imp = await laatsteImport(c, projectId);
-  return createHash('sha256').update(JSON.stringify({ p, g, b, k, imp: imp?.id ?? null })).digest('hex');
+  // Redactie (teksten, foto's, volgorde, onderdelen) bepaalt de export mee.
+  const r = (await c.query('SELECT soort, sleutel, waarde FROM redactie WHERE project_id = $1 ORDER BY soort, sleutel', [projectId])).rows;
+  return createHash('sha256').update(JSON.stringify({ p, g, b, k, imp: imp?.id ?? null, ...(r.length ? { r } : {}) })).digest('hex');
 }
 
 const csvRij = (...w: (string | undefined | null)[]) => w.map((x) => (x ?? '').replace(/[;\n]/g, ' ')).join(';');
 
 /** Database → aanleveringsmap in het formaat van de generator (het contract voor stap 6). */
-/** Map voor foto's zonder betrouwbaar hoofdstuk: de generator toont ze alleen in de fotogalerij ('Alle foto's'). */
-export const GALERIJ = 'fotogalerij';
-
 export async function exporteer(c: pg.PoolClient, projectId: string, map: string) {
   const o = await overzicht(c, projectId);
   if (!o) throw new Error('project niet gevonden');
@@ -54,39 +54,26 @@ export async function exporteer(c: pg.PoolClient, projectId: string, map: string
   // Alt-teksten en bijschriften van de import (neutraal; de redactie en de classificatie verbeteren ze later).
   const importCsv = new Map(readFileSync(join(importMap, 'fotos.csv'), 'utf8').split('\n').slice(1).filter(Boolean)
     .map((r) => { const w = r.split(';'); return [w[0], { alt: w[1], bijschrift: w[2] }]; }));
-  const hoofdstukken: { id: string; titel: string }[] = imp.rapport.hoofdstukken;
-  const titel = (id: string) => hoofdstukken.find((h) => h.id === id)?.titel ?? id;
   const adres = [p.adres, p.plaats].filter(Boolean).join(' in ');
   // De projectnaam (p.naam) is intern en gaat nooit naar de website: overal de publieke naam (objectadres).
   // Objectnaam (bv. 'Erve …') uit de vastgelegde gegevens, als die is overgenomen of ingevoerd; anders het adres.
   const objectnaam = o.gegevens.find((g: Rij) => g.sleutel === 'objectnaam' && g.vastgelegd && g.vastgelegd.status !== 'afgewezen')?.vastgelegd.waarde ?? null;
   const naam = publiekeNaam({ ...p, objectnaam });
 
-  // Foto's: de volgorde en het hoofdstuk van de brochure; een losse foto neemt de plaats in van
-  // het brochurebeeld dat hij vervangt. Losse foto's zonder tegenhanger komen achteraan.
+  // Brochure leidend (zie redactie.ts): teksten, hoofdstukken en volgorde uit de brochure, met de redactie erover;
+  // foto's in brochurevolgorde bij hun hoofdstuk, het origineel in plaats van de brochurefoto waar gekoppeld.
+  // Losse foto's die niet in de brochure staan gaan alleen mee als ze in de redactie zijn toegevoegd.
   // Het opslagpad is intern (staat niet in het overzicht voor de browser).
-  const pad = new Map((await c.query('SELECT id, opslag FROM bestand WHERE project_id = $1', [projectId])).rows.map((r) => [r.id, r.opslag as string]));
-  const actief: Rij[] = o.bestanden.filter((b: Rij) => !b.vervallen).map((b: Rij) => ({ ...b, opslag: pad.get(b.id)! }));
-  const brochure = actief.filter((b: Rij) => b.soort === 'foto' && b.herkomst === 'brochure').sort((a: Rij, b: Rij) => a.originele_naam.localeCompare(b.originele_naam, 'nl', { numeric: true }));
-  const losse = actief.filter((b: Rij) => b.soort === 'foto' && b.herkomst === 'upload');
-  const reeks: { b: Rij; hoofdstuk: string }[] = [];
-  const geplaatst = new Set<string>();
-  for (const b of brochure) {
-    if (!b.dubbel_van) { reeks.push({ b, hoofdstuk: b.hoofdstuk }); continue; }
-    const vervanger = losse.find((x: Rij) => x.id === b.dubbel_van);
-    if (vervanger && !geplaatst.has(vervanger.id)) { reeks.push({ b: vervanger, hoofdstuk: b.hoofdstuk }); geplaatst.add(vervanger.id); }
-  }
-  // Losse foto's zonder tegenhanger in de brochure: niet willekeurig in het eerste hoofdstuk, maar in de
-  // fotogalerij ('Alle foto's'). Alleen een betrouwbare koppeling plaatst ze in een hoofdstuk: de beeldherkenning
-  // zegt 'omgeving' zonder twijfel en er is precies één omgevingshoofdstuk.
-  const omgeving = (imp.rapport.hoofdstukken as { id: string; soort?: string }[]).filter((h) => h.soort === 'omgeving');
-  for (const x of losse.filter((x: Rij) => !x.dubbel_van && !geplaatst.has(x.id))) {
-    const c = x.classificatie;
-    reeks.push({ b: x, hoofdstuk: c?.categorie === 'omgeving' && !c.controle && omgeving.length === 1 ? omgeving[0].id : GALERIJ });
-  }
+  const pad = new Map((await c.query('SELECT id, opslag, sha256 FROM bestand WHERE project_id = $1', [projectId])).rows.map((r) => [r.id, r]));
+  const actief: Rij[] = o.bestanden.filter((b: Rij) => !b.vervallen).map((b: Rij) => ({ ...b, opslag: pad.get(b.id)!.opslag, sha256: pad.get(b.id)!.sha256 }));
+  const redactie = await leesRedactie(c, projectId);
+  const tekst = pasTekstenToe(readFileSync(join(importMap, 'teksten.md'), 'utf8'), p.plaats, imp.rapport.objectdelen ?? [], redactie);
+  const ids = tekst.blokken.filter((b) => b.soort === 'hoofdstuk').map((b) => b.id);
+  const fotoplan = pasFotosToe(fotoBasis(actief, p.openingsbeeld_id, ids[0] ?? 'fotos'), ids, redactie, p.openingsbeeld_id);
+  const titel = (id: string) => tekst.blokken.find((b) => b.id === id)?.velden.find(([k]) => k === 'titel')?.[1] ?? id;
   const rijen = ['bestand;alt;bijschrift;hero;publiceren;focus'];
   const bestanden: { pad: string; id: string }[] = [];
-  reeks.forEach(({ b, hoofdstuk }, i) => {
+  fotoplan.reeks.forEach(({ b, hoofdstuk }, i) => {
     const naam = `${String(i + 1).padStart(2, '0')}-${b.herkomst === 'upload' ? 'los' : `p${String(b.pagina).padStart(2, '0')}`}${extname(b.opslag).toLowerCase()}`;
     mkdirSync(join(map, 'fotos', hoofdstuk), { recursive: true });
     copyFileSync(opslagPad(b.opslag), join(map, 'fotos', hoofdstuk, naam));
@@ -103,14 +90,13 @@ export async function exporteer(c: pg.PoolClient, projectId: string, map: string
     rijen.push(csvRij(`plattegronden/${naam}`, r?.alt ?? `Plattegrond van ${naam}`, r?.bijschrift ?? '', '', '', ''));
   }
   writeFileSync(join(map, 'fotos.csv'), rijen.join('\n') + '\n');
-  // Navigatie en koppen begrijpelijk voor kopers (uit de bestaande koppen; niets verzonnen).
-  const nav = navigatieVoorKopers(readFileSync(join(importMap, 'teksten.md'), 'utf8'), p.plaats, imp.rapport.objectdelen ?? []);
-  writeFileSync(join(map, 'teksten.md'), nav.md);
+  // Teksten: de brochure (met begrijpelijke navigatielabels voor kopers) en de redactie daaroverheen.
+  writeFileSync(join(map, 'teksten.md'), tekst.md);
 
   // Logo: dat van het kantoor, anders het logo uit de brochure.
   let logo: string | null = null;
   const logoBestand = k.logo_id ? (await c.query('SELECT opslag FROM bestand WHERE id = $1', [k.logo_id])).rows[0]
-    : o.brochure_logo ? { opslag: pad.get(o.brochure_logo.id)! } : null;
+    : o.brochure_logo ? { opslag: pad.get(o.brochure_logo.id)!.opslag } : null;
   if (logoBestand) { logo = `logo${extname(logoBestand.opslag).toLowerCase()}`; copyFileSync(opslagPad(logoBestand.opslag), join(map, logo)); }
 
   // Huisstijl van het kantoor, met dezelfde contrastregels als de import.
@@ -147,11 +133,12 @@ export async function exporteer(c: pg.PoolClient, projectId: string, map: string
       titel: [naam, p.plaats].filter(Boolean).join(', '), index: false, ...(disclaimer ? { disclaimer } : {}),
     },
     feiten,
-    herkomst: { soort: 'brochure', bestand: imp.rapport.bron, sha256: imp.rapport.sha256 },
+    herkomst: { soort: 'brochure', bestand: imp.rapport.bron, sha256: imp.rapport.sha256, leidend: true },
     rechten: p.rechten?.bevestigd ? { bevestigd: true, toelichting: p.rechten.toelichting } : { bevestigd: false },
   };
   writeFileSync(join(map, 'woning.json'), JSON.stringify(woning, null, 2) + '\n');
-  return { navigatie: nav.wijzigingen, fotos: reeks.length, plattegronden: plattegronden.length, logo: !!logo, feiten: feiten.length, huisstijl: !!huisstijl, bestanden };
+  return { navigatie: tekst.navigatie, redactie: { wijzigingen: redactie.length, meldingen: [...tekst.meldingen, ...fotoplan.meldingen] },
+    extra_fotos: fotoplan.extra.length, fotos: fotoplan.reeks.length, plattegronden: plattegronden.length, logo: !!logo, feiten: feiten.length, huisstijl: !!huisstijl, bestanden };
 }
 
 /** Voert de kwaliteitscontrole uit en bewaart haar als verwerking (soort kwaliteitscontrole). */

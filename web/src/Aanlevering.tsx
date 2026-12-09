@@ -437,7 +437,7 @@ export function AanleverScherm({ id, ik }: { id: string; ik: Ik }) {
               {controle ? ` · ${controle} te controleren (vraagteken; blokkeert niets)` : ''}. {beheer ? 'Corrigeer de categorie per foto met de keuzelijst; een correctie blijft behouden bij een nieuwe verwerking.' : ''}</p>;
           })()}
           <div className="fotoraster">{fotos.map((b) => <Foto key={b.id} b={b} beheer={beheer} naamVan={naamVan} norm={fk.norm.goed}
-            corrigeer={(bid, categorie) => void handeling(() => api(`/api/bestanden/${bid}/categorie`, { methode: 'PUT', data: { categorie } }), 'Categorie aangepast.')}
+            corrigeer={ik.platformbeheer ? (bid, categorie) => void handeling(() => api(`/api/bestanden/${bid}/categorie`, { methode: 'PUT', data: { categorie } }), 'Categorie aangepast.') : undefined}
             intrekken={(bid) => void handeling(() => api(`/api/bestanden/${bid}`, { methode: 'DELETE' }))} />)}</div>
         </>}
         {plattegronden.length > 0 && <>

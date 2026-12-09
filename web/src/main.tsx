@@ -10,6 +10,7 @@ import { Dashboard, ProjectDetail, ProjectFormulier } from './Projecten.tsx';
 import { AanleverScherm } from './Aanlevering.tsx';
 import { BeoordelingScherm } from './Beoordeling.tsx';
 import { ConceptScherm } from './Concepten.tsx';
+import { RedactieScherm } from './Redactie.tsx';
 import { eenvoudigeAanlevering, magGebruikersInzien, magProjectenAanmaken } from './onderdelen/rechten.ts';
 import { GebruikersScherm } from './Gebruikers.tsx';
 import { ConceptBekijken } from './ConceptBekijken.tsx';
@@ -56,6 +57,7 @@ function Scherm({ hash, ik }: { hash: string; ik: Ik }) {
   if ((m = hash.match(/^#\/projecten\/([0-9a-f-]{36})\/aanlevering$/))) return <AanleverScherm id={m[1]} ik={ik} />;
   if ((m = hash.match(/^#\/projecten\/([0-9a-f-]{36})\/concept(?:\/v(\d+))?$/))) return <ConceptScherm key={hash} id={m[1]} ik={ik} versie={m[2] ? Number(m[2]) : undefined} />;
   if ((m = hash.match(/^#\/projecten\/([0-9a-f-]{36})\/beoordeling$/))) return <BeoordelingScherm id={m[1]} ik={ik} />;
+  if ((m = hash.match(/^#\/projecten\/([0-9a-f-]{36})\/redactie$/))) return <RedactieScherm id={m[1]} ik={ik} />;
   if ((m = hash.match(/^#\/projecten\/([0-9a-f-]{36})$/))) return <ProjectDetail id={m[1]} ik={ik} />;
   return <Dashboard ik={ik} />;
 }

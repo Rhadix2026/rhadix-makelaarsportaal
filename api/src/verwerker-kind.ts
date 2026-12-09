@@ -31,7 +31,10 @@ async function classificeer(paden: string[]) {
 
 const gen = (rel: string) => import(pathToFileURL(join(config.generator, rel)).href);
 
-type Invoer = { pdf?: string; uit?: string; fotos: { id: string; pad: string }[]; classificeer: boolean; concept?: Concept };
+type Beeld = { id: string; pad: string; dhash?: string | null };
+type Invoer = { pdf?: string; uit?: string; fotos: { id: string; pad: string }[]; classificeer: boolean; concept?: Concept;
+  /** Brochurefoto's koppelen aan de originelen (losse foto's). Bij een import komen de brochurefoto's uit de import zelf. */
+  koppel?: { brochure: Beeld[]; originelen: Beeld[] } };
 type Concept = { aanlevering: string; woning: string; site: string; ontwerpsysteem: string; classificaties: Record<string, Record<string, unknown>>; classificeer: boolean };
 
 /** Een mp-opdracht in de productie-instantie (cwd daar; schrijft alleen in genegeerde mappen en in --uit).
@@ -198,6 +201,15 @@ async function main() {
     }
     uit.beelden = beelden;
     if (invoer.classificeer) invoer.fotos.push(...beelden.filter((b) => b.soort === 'foto').map((b) => ({ id: `brochure:${b.bestand}`, pad: join(invoer.uit!, b.bestand!) })));
+    if (invoer.koppel) invoer.koppel.brochure = beelden.filter((b) => b.soort === 'foto').map((b) => ({ id: `brochure:${b.bestand}`, pad: join(invoer.uit!, b.bestand!), dhash: b.dhash }));
+  }
+
+  // Brochurefoto's ↔ originelen (uitsnede-tolerant); de studio legt de uitkomst vast en past alleen zekere koppelingen toe.
+  if (invoer.koppel?.brochure.length && invoer.koppel.originelen.length) {
+    const t = performance.now();
+    const { koppelBrochurefotos } = await gen('packages/media/koppel.mjs');
+    uit.koppeling = await koppelBrochurefotos(invoer.koppel.brochure, invoer.koppel.originelen);
+    tijden.koppeling = Math.round(performance.now() - t);
   }
 
   if (invoer.classificeer && invoer.fotos.length) {

@@ -75,7 +75,8 @@ test('benchmark Beusemkolkweg 16 (bossie): naam, domein, woningtype, navigatie, 
     // Navigatie voor kopers.
     const nav = [...(opslag.match(/<nav[\s\S]*?<\/nav>/)?.[0] ?? '').matchAll(/<a[^>]*href="#([^"]+)"[^>]*>([^<]+)</g)].map((m) => m[2].trim());
     for (const slecht of ['Eerste en tweede', 'Begane grond kantoor', 'Wonen in']) assert.ok(!nav.includes(slecht), `geen '${slecht}' in de navigatie: ${nav.join(' | ')}`);
-    assert.match(opslag, /<h2[^>]*>Verdieping kantoor/); assert.match(opslag, /<h2[^>]*>Wonen in de omgeving van Tilligte/);
+    assert.match(opslag, /<h2[^>]*>Verdieping kantoor/); // Brochure leidend: de volledige brochurekop ('Wonen in' + 'Tilligte' in een andere grootte) blijft staan.
+    assert.match(opslag, /<h2[^>]*>Wonen in Tilligte/);
     console.log('  navigatie:', nav.join(' | '));
 
     // Zon/schaduw: plaatshouder alleen in de afgeschermde preview, nooit in de opgeslagen site.

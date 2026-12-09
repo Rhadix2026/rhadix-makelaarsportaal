@@ -84,6 +84,7 @@ export function meldingen(o: {
   imp: null | { rapport: Record<string, any>; controle: { fouten: string[]; waarschuwingen: string[] } | null }; // eslint-disable-line @typescript-eslint/no-explicit-any
   foto: ReturnType<typeof fotokwaliteit>; makelaar: ReturnType<typeof vergelijkMakelaar>;
   keuzes?: Record<string, { waarde: Record<string, any> | null; op: string | Date }>; // eslint-disable-line @typescript-eslint/no-explicit-any
+  koppeling?: { brochure: number; vervangen: number; controle: number; extra: number };
 }): Melding[] {
   const m: Melding[] = [];
   const add = (niveau: Niveau, titel: string, tekst?: string, sleutel?: string) => m.push({ niveau, actie: ACTIE[niveau], titel, ...(tekst ? { tekst } : {}), ...(sleutel ? { sleutel } : {}) });
@@ -109,6 +110,11 @@ export function meldingen(o: {
     else if (/woning\.json: '(adres|plaats)' ontbreekt/.test(f)) { /* al gemeld als 'Ontbreekt' (aandacht, vóór publicatie) */ }
     else add('blokkerend', 'Controle generator', f);
   }
+  // Brochure leidend: originelen in plaats van brochurefoto's; twijfel ter controle; extra foto's niet automatisch op de site.
+  const k = o.koppeling;
+  if (k?.controle) add('aandacht', `${k.controle} brochurefoto${k.controle === 1 ? '' : "'s"}: koppeling aan het origineel ter controle`, 'De brochurefoto blijft in gebruik tot de koppeling is bevestigd (Redactie). Blokkeert het concept niet.');
+  if (k?.brochure) add('info', `${k.vervangen} van ${k.brochure} brochurefoto's vervangen door het origineel`, 'Alleen bij een zekere of handmatig bevestigde koppeling.');
+  if (k?.extra) add('info', `${k.extra} losse foto${k.extra === 1 ? '' : "'s"} niet in de brochure`, 'Niet automatisch op de website; bewust toe te voegen in de Redactie.');
   // Keuzes in behandeling: nooit blokkerend voor het interne concept.
   const zon = o.keuzes?.zonschaduw?.waarde;
   if (zon?.gewenst) add('aandacht', 'Zon- en schaduwvisualisatie: in behandeling',

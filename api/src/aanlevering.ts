@@ -16,7 +16,7 @@ import { legVast } from './besluiten.ts';
 import { ConceptVolger, isVoortgangRegel, leesRegel, schrijver, Volger, type Gebeurtenis, type Voortgang } from './voortgang.ts';
 
 const BESTAND_VELDEN = `id, project_id, kantoor_id, soort, herkomst, verwerking_id, originele_naam, mime, grootte, sha256, breedte, hoogte,
-  pagina, hoofdstuk, dubbel_van, dubbel_reden, classificatie, vervallen, geupload_op`;
+  pagina, hoofdstuk, dubbel_van, dubbel_reden, classificatie, koppeling, vervallen, geupload_op`;
 
 // ── Bestanden aanleveren ────────────────────────────────────────────────────
 export type UploadFout = { fout: 'type' | 'grootte' | 'beeld' | 'onbekend' | 'leeg'; melding: string };
@@ -71,7 +71,8 @@ export async function corrigeerCategorie(c: pg.PoolClient, gebruiker: string, id
   const oud = b.classificatie ?? {};
   const voorstel = oud.handmatig?.was ?? (oud.categorie ? { categorie: oud.categorie, score: oud.score ?? null, model: oud.model ?? null } : null);
   const nieuw = { ...oud, categorie, controle: false, handmatig: { door: gebruiker, op: new Date().toISOString(), was: voorstel } };
-  await c.query('UPDATE bestand SET classificatie = $2 WHERE id = $1', [id, JSON.stringify(nieuw)]);
+  // RLS: alleen wie mag wijzigen wijzigt daadwerkelijk een rij; anders niet gevonden.
+  if (!(await c.query('UPDATE bestand SET classificatie = $2 WHERE id = $1', [id, JSON.stringify(nieuw)])).rowCount) return null;
   await audit(c, { gebruiker, actie: 'fotocategorie', tabel: 'bestand', id, oud: { categorie: oud.categorie ?? null }, nieuw: { categorie } });
   return { ok: true, categorie };
 }
@@ -92,8 +93,69 @@ export async function bepaalDubbelen(c: pg.PoolClient, projectId: string) {
     if (van) besluit.set(f.id, { van: van.id, reden: `zelfde beeld als ${van.herkomst === 'upload' ? `losse foto '${van.originele_naam}'` : `brochurefoto p. ${van.pagina}`} (${van.breedte}×${van.hoogte}, betere kwaliteit)` });
     else { gehouden.push(f); besluit.set(f.id, { van: null, reden: null }); }
   }
+  // Fotokoppeling (brochure leidend): een brochurefoto wordt vervangen door zijn origineel bij een zekere koppeling of
+  // een handmatig besluit 'koppelen'; nooit bij 'niet koppelen'. Onzekere koppelingen veranderen niets (ter controle).
+  const uploads = new Map(fotos.filter((f) => f.herkomst === 'upload').map((f) => [f.id, f]));
+  const brochure = (await c.query(`SELECT id, sha256, koppeling, breedte, hoogte FROM bestand
+    WHERE project_id = $1 AND soort = 'foto' AND herkomst = 'brochure' AND NOT vervallen`, [projectId])).rows;
+  const besluiten = await koppelBesluiten(c, projectId);
+  for (const b of brochure) {
+    const bes = besluiten.get(b.sha256);
+    const huidig = besluit.get(b.id);
+    if (bes?.besluit === 'niet') { if (huidig?.van && uploads.has(huidig.van)) besluit.set(b.id, { van: null, reden: null }); continue; }
+    let doel: string | null = bes?.besluit === 'koppelen' ? bes.origineel : b.koppeling?.oordeel === 'zeker' ? b.koppeling.origineel : null;
+    // Is het origineel zelf een dubbel van een betere losse foto, dan die.
+    for (let i = 0; doel && besluit.get(doel)?.van && uploads.has(besluit.get(doel)!.van!) && i < 5; i++) doel = besluit.get(doel)!.van;
+    const o = doel ? uploads.get(doel) : null;
+    if (!o || huidig?.van === o.id) continue;
+    if (Math.max(o.breedte, o.hoogte) < Math.max(b.breedte, b.hoogte)) continue;   // alleen een beter origineel
+    besluit.set(b.id, { van: o.id, reden: `origineel: losse foto '${o.originele_naam}' (${o.breedte}×${o.hoogte}; ${bes?.besluit === 'koppelen' ? 'handmatig gekoppeld' : `beeldvergelijking ${b.koppeling.score}`})` });
+  }
   for (const [id, b] of besluit) await c.query('UPDATE bestand SET dubbel_van = $2, dubbel_reden = $3 WHERE id = $1', [id, b.van, b.reden]);
   await c.query("UPDATE bestand SET dubbel_van = NULL, dubbel_reden = NULL WHERE project_id = $1 AND soort = 'foto' AND vervallen", [projectId]);
+}
+
+/** Laatste handmatige koppelbesluit per brochurefoto (sha256): blijft gelden na een herimport. */
+export async function koppelBesluiten(c: pg.PoolClient, projectId: string) {
+  const r = (await c.query(`SELECT DISTINCT ON (waarde->>'sha256') waarde FROM besluit
+    WHERE project_id = $1 AND onderwerp = 'fotokoppeling' ORDER BY waarde->>'sha256', op DESC, id DESC`, [projectId])).rows;
+  return new Map(r.map((x) => [x.waarde.sha256 as string, x.waarde as { sha256: string; besluit: 'koppelen' | 'niet' | 'voorstel'; origineel: string | null }]));
+}
+
+/** Handmatig besluit over de koppeling van één brochurefoto: 'koppelen' (met origineel), 'niet' of 'voorstel' (terug naar automatisch). */
+export async function beslisKoppeling(c: pg.PoolClient, gebruiker: string, brochureId: string, besluit: string, origineel: string | null) {
+  if (!['koppelen', 'niet', 'voorstel'].includes(besluit)) return { fout: 'Onbekend besluit' };
+  const b = (await c.query("SELECT id, project_id, sha256, koppeling FROM bestand WHERE id = $1 AND herkomst = 'brochure' AND soort = 'foto' AND NOT vervallen", [brochureId])).rows[0];
+  if (!b) return null;
+  let o = null;
+  if (besluit === 'koppelen') {
+    o = (await c.query("SELECT id, originele_naam FROM bestand WHERE id = $1 AND project_id = $2 AND herkomst = 'upload' AND soort = 'foto' AND NOT vervallen", [origineel ?? b.koppeling?.origineel, b.project_id])).rows[0];
+    if (!o) return { fout: 'Kies een losse foto van dit project' };
+  }
+  await legVast(c, { project: b.project_id, door: gebruiker, onderwerp: 'fotokoppeling', handeling: besluit,
+    waarde: { sha256: b.sha256, besluit, origineel: o?.id ?? null, voorstel: b.koppeling ?? null } });
+  await bepaalDubbelen(c, b.project_id);
+  return { ok: true };
+}
+
+/** Brochure leidend: hoeveel brochurefoto's het origineel krijgen, hoeveel ter controle, hoeveel losse foto's extra zijn. */
+export function telFotoplan(bestanden: Record<string, any>[], openingsbeeld: string | null) { // eslint-disable-line @typescript-eslint/no-explicit-any
+  const actief = bestanden.filter((b) => b.soort === 'foto' && !b.vervallen);
+  const br = actief.filter((b) => b.herkomst === 'brochure'), up = actief.filter((b) => b.herkomst === 'upload');
+  const vervangen = new Set(br.filter((b) => b.dubbel_van && up.some((u) => u.id === b.dubbel_van)).map((b) => b.dubbel_van));
+  return { brochure: br.length, vervangen: br.filter((b) => vervangen.has(b.dubbel_van)).length,
+    controle: br.filter((b) => b.koppeling?.oordeel === 'controle' && !b.dubbel_van).length,
+    extra: up.filter((u) => !u.dubbel_van && !vervangen.has(u.id) && u.id !== openingsbeeld).length };
+}
+
+/** Telling van de koppeluitkomst (voor het verwerkingsrapport en de controle). */
+export function telKoppeling(k: { oordeel: string }[]) {
+  return { brochurefotos: k.length, zeker: k.filter((x) => x.oordeel === 'zeker').length, controle: k.filter((x) => x.oordeel === 'controle').length, geen: k.filter((x) => x.oordeel === 'geen').length };
+}
+
+/** Id's van de brochurebeelden die een import zojuist heeft vastgelegd, op hun kindproces-sleutel ('brochure:<bestand>'). */
+async function brochureIds(c: pg.PoolClient, verwerking: string) {
+  return new Map((await c.query("SELECT id, originele_naam FROM bestand WHERE verwerking_id = $1 AND herkomst = 'brochure'", [verwerking])).rows.map((r) => [`brochure:${r.originele_naam}`, r.id as string]));
 }
 
 // ── Verwerkingen: wachtrij met één verwerker ────────────────────────────────
@@ -160,6 +222,8 @@ export async function verwerkVolgende(): Promise<boolean> {
       [v.project_id])).rows;
     let invoer: object;
     let uitmap: string | null = null;
+    // Originelen voor de fotokoppeling: alle actieve losse foto's (ook onderlinge dubbelen; de beste wint later).
+    const originelen = (await pool.query(`SELECT id, opslag, dhash FROM bestand WHERE project_id = $1 AND soort = 'foto' AND herkomst = 'upload' AND NOT vervallen`, [v.project_id])).rows;
     if (v.soort === 'conceptgeneratie') {
       // Conceptgeneratie: voorbereiden in de studio, bouwen en toetsen in het kindproces (mp bouw, mp kwaliteit).
       const k = await import('./concepten.ts');
@@ -179,10 +243,14 @@ export async function verwerkVolgende(): Promise<boolean> {
       uitmap = `projecten/${v.project_id}/import/${v.volgnummer}`;
       rmSync(opslagPad(uitmap), { recursive: true, force: true });
       mkdirSync(opslagPad(uitmap), { recursive: true });
-      invoer = { pdf: opslagPad(b.opslag), uit: opslagPad(uitmap), fotos: fotos.map((f) => ({ id: f.id, pad: opslagPad(f.opslag) })), classificeer: config.classificatie };
+      invoer = { pdf: opslagPad(b.opslag), uit: opslagPad(uitmap), fotos: fotos.map((f) => ({ id: f.id, pad: opslagPad(f.opslag) })), classificeer: config.classificatie,
+        koppel: { brochure: [], originelen: originelen.map((f) => ({ id: f.id, pad: opslagPad(f.opslag), dhash: f.dhash })) } };
     } else {
       const brochure = (await pool.query(`SELECT id, opslag FROM bestand WHERE project_id = $1 AND soort = 'foto' AND herkomst = 'brochure' AND NOT vervallen AND dubbel_van IS NULL`, [v.project_id])).rows;
-      invoer = { fotos: [...fotos, ...brochure].map((f) => ({ id: f.id, pad: opslagPad(f.opslag) })), classificeer: config.classificatie };
+      // Koppelen: alle brochurefoto's (ook die al via de dHash aan een upload hangen) tegen alle originelen.
+      const alleBrochure = (await pool.query(`SELECT id, opslag, dhash FROM bestand WHERE project_id = $1 AND soort = 'foto' AND herkomst = 'brochure' AND NOT vervallen`, [v.project_id])).rows;
+      invoer = { fotos: [...fotos, ...brochure].map((f) => ({ id: f.id, pad: opslagPad(f.opslag) })), classificeer: config.classificatie,
+        koppel: { brochure: alleBrochure.map((f) => ({ id: f.id, pad: opslagPad(f.opslag), dhash: f.dhash })), originelen: originelen.map((f) => ({ id: f.id, pad: opslagPad(f.opslag), dhash: f.dhash })) } };
     }
     // Voortgang op basis van de echte stappen (zie voortgang.ts); bij foto-indeling is het aantal vooraf bekend.
     const n = (invoer as { fotos: unknown[] }).fotos.length;
@@ -248,6 +316,14 @@ async function verwerkUitkomst(c: pg.PoolClient, v: Record<string, any>, uitmap:
     // Een handmatige correctie van de categorie gaat voor: een nieuwe classificatie vervangt die nooit.
     for (const [id, x] of Object.entries(r.classificatie.resultaten as Record<string, object>))
       await c.query(`UPDATE bestand SET classificatie = $2 WHERE id = $1 AND NOT coalesce(classificatie ? 'handmatig', false)`, [id, JSON.stringify({ ...x, model: r.classificatie.model })]);
+  }
+  if (r.koppeling) {
+    const ids = v.soort === 'brochure-import' ? await brochureIds(c, v.id) : null;
+    for (const k of r.koppeling as { brochure: string; oordeel: string }[]) {
+      const id = ids ? ids.get(k.brochure) : k.brochure;
+      if (id) await c.query("UPDATE bestand SET koppeling = $2 WHERE id = $1 AND herkomst = 'brochure'", [id, JSON.stringify({ ...k, brochure: undefined })]);
+    }
+    stappen.koppeling = telKoppeling(r.koppeling);
   }
   await bepaalDubbelen(c, v.project_id);
   stappen.classificatie_beschikbaar = r.classificatie?.beschikbaar ?? null;
@@ -328,7 +404,7 @@ export async function overzicht(c: pg.PoolClient, projectId: string) {
     WHERE project_id = $1 AND onderwerp IN ('domeinwens', 'zonschaduw') ORDER BY onderwerp, op DESC, id DESC`, [projectId])).rows.map((r) => [r.onderwerp, r]));
   return {
     project, kantoor, bestanden, verwerkingen, gegevens, teksten, aanleveringen, brochure_logo: brochureLogo, fotokwaliteit: foto, makelaar,
-    meldingen: meldingen({ gegevens, project, imp, foto, makelaar, keuzes }),
+    meldingen: meldingen({ gegevens, project, imp, foto, makelaar, keuzes, koppeling: telFotoplan(bestanden, project.openingsbeeld_id) }),
     import: imp && {
       id: imp.id, volgnummer: imp.volgnummer, bron: imp.rapport.bron ?? null, sha256: imp.rapport.sha256 ?? null, klaar_op: imp.klaar_op, duur_ms: imp.duur_ms, stappen: imp.stappen, generator_commit: imp.generator_commit,
       paginas: imp.rapport.paginas, telling: imp.rapport.telling, hoofdstukken: imp.rapport.hoofdstukken, ontbreekt: imp.rapport.ontbreekt,

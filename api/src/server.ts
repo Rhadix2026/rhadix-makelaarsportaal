@@ -14,6 +14,7 @@ import { COOKIE, beeindigSessie, leesCookie, meldAan, sessieCookie, sessieGebrui
 import { meldAanViaRhadix, SSO_MELDING, ssoActief, wisSsoCache, type Huisstijl, type SsoFout } from './rhadixsso.ts';
 import { isThema, themaVoor, type Thema } from './themas.ts';
 import { aanvraagBijConcept, metInternePlaatshouder } from './zonschaduw.ts';
+import { overzichtRedactie, voegOnderdeelToe, wisRedactie, zetFoto, zetTekst, zetVolgorde } from './redactie.ts';
 import { toegangsoverzicht } from './toegang.ts';
 import { aandacht, markeerGezien, relevanteVerbeterpunten, rolVan } from './aandacht.ts';
 import { behandel, dienIn, puntenOpen, puntenVanProject } from './verbeterpunten.ts';
@@ -21,7 +22,7 @@ import { controleerDomein, geldigNlDomein, legDomeinwens, legZonschaduw, leesKeu
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { leesKantoor, lijstKantoren, maakKantoor, valideerKantoor, wijzigKantoor } from './kantoren.ts';
 import { foutMelding } from './voortgang.ts';
-import { bulkGoedkeuren, conflictVoor, corrigeerCategorie, extractieVoor, herstelVerwerkingen, leverAan, overzicht, slaOp, trekIn, vraagVerwerking, wekVerwerker } from './aanlevering.ts';
+import { beslisKoppeling, bulkGoedkeuren, conflictVoor, corrigeerCategorie, extractieVoor, herstelVerwerkingen, leverAan, overzicht, slaOp, trekIn, vraagVerwerking, wekVerwerker } from './aanlevering.ts';
 import { bewerkGegeven } from './gegevens.ts';
 import { bevestigVoorstel, leesHuisstijl, logoUitBrochure, uploadLogo } from './huisstijl.ts';
 import { miniatuur, opslagPad } from './opslag.ts';
@@ -375,6 +376,46 @@ export function bouwApp() {
     if (!UUID.test(req.params.id)) return reply.code(404).send({ fout: 'Bestand niet gevonden' });
     const r = await alsGebruiker(req.gebruiker, (c) => corrigeerCategorie(c, req.gebruiker, req.params.id, String(req.body?.categorie ?? '')));
     if (!r) return reply.code(404).send({ fout: 'Foto niet gevonden' });
+    return 'fout' in r ? reply.code(400).send(r) : r;
+  });
+
+  // ── Redactie (productiestudio, Rhadix): wijzigingen bovenop de brochure-inhoud; nooit automatisch overschreven ──
+  const fout = (reply: FastifyReply, r: { fout: string; status?: number }) => reply.code(r.status ?? 400).send({ fout: r.fout });
+  app.get<{ Params: { id: string } }>('/api/projecten/:id/redactie', async (req, reply) => {
+    if (!UUID.test(req.params.id)) return reply.code(404).send({ fout: 'Woningproject niet gevonden' });
+    return (await alsGebruiker(req.gebruiker, (c) => overzichtRedactie(c, req.params.id))) ?? reply.code(404).send({ fout: 'Woningproject niet gevonden' });
+  });
+  app.put<{ Params: { id: string; hoofdstuk: string }; Body: Record<string, unknown> }>('/api/projecten/:id/redactie/tekst/:hoofdstuk', { preHandler: alleenPlatform }, async (req, reply) => {
+    if (!UUID.test(req.params.id) || !/^[a-z0-9-]{1,120}$/.test(req.params.hoofdstuk)) return reply.code(404).send({ fout: 'Niet gevonden' });
+    const r = await alsGebruiker(req.gebruiker, (c) => zetTekst(c, req.gebruiker, req.params.id, req.params.hoofdstuk, req.body ?? {}));
+    return 'fout' in r ? fout(reply, r) : r;
+  });
+  app.post<{ Params: { id: string }; Body: Record<string, unknown> }>('/api/projecten/:id/redactie/onderdelen', { preHandler: alleenPlatform }, async (req, reply) => {
+    if (!UUID.test(req.params.id)) return reply.code(404).send({ fout: 'Woningproject niet gevonden' });
+    const r = await alsGebruiker(req.gebruiker, (c) => voegOnderdeelToe(c, req.gebruiker, req.params.id, req.body ?? {}));
+    return 'fout' in r ? fout(reply, r) : reply.code(201).send(r);
+  });
+  app.put<{ Params: { id: string }; Body: { hoofdstukken?: unknown } }>('/api/projecten/:id/redactie/volgorde', { preHandler: alleenPlatform }, async (req, reply) => {
+    if (!UUID.test(req.params.id)) return reply.code(404).send({ fout: 'Woningproject niet gevonden' });
+    const r = await alsGebruiker(req.gebruiker, (c) => zetVolgorde(c, req.gebruiker, req.params.id, req.body?.hoofdstukken));
+    return 'fout' in r ? fout(reply, r) : r;
+  });
+  app.put<{ Params: { id: string }; Body: Record<string, unknown> }>('/api/projecten/:id/redactie/foto', { preHandler: alleenPlatform }, async (req, reply) => {
+    if (!UUID.test(req.params.id)) return reply.code(404).send({ fout: 'Woningproject niet gevonden' });
+    const r = await alsGebruiker(req.gebruiker, (c) => zetFoto(c, req.gebruiker, req.params.id, req.body ?? {}));
+    return 'fout' in r ? fout(reply, r) : r;
+  });
+  app.delete<{ Params: { id: string; soort: string; sleutel: string }; Querystring: { bevestigd?: string } }>('/api/projecten/:id/redactie/:soort/:sleutel', { preHandler: alleenPlatform }, async (req, reply) => {
+    if (!UUID.test(req.params.id) || !['tekst', 'foto', 'volgorde', 'onderdeel'].includes(req.params.soort)) return reply.code(404).send({ fout: 'Niet gevonden' });
+    const r = await alsGebruiker(req.gebruiker, (c) => wisRedactie(c, req.gebruiker, req.params.id, req.params.soort, req.params.sleutel, req.query.bevestigd === 'ja'));
+    return 'fout' in r ? fout(reply, r) : r;
+  });
+  // Koppeling brochurefoto ↔ origineel handmatig vastleggen ('koppelen', 'niet' of 'voorstel'); blijft gelden na een herimport.
+  app.put<{ Params: { id: string }; Body: { besluit?: string; origineel?: string | null } }>('/api/bestanden/:id/koppeling', { preHandler: alleenPlatform }, async (req, reply) => {
+    if (!UUID.test(req.params.id)) return reply.code(404).send({ fout: 'Bestand niet gevonden' });
+    const o = req.body?.origineel && UUID.test(req.body.origineel) ? req.body.origineel : null;
+    const r = await alsGebruiker(req.gebruiker, (c) => beslisKoppeling(c, req.gebruiker, req.params.id, String(req.body?.besluit ?? ''), o));
+    if (!r) return reply.code(404).send({ fout: 'Brochurefoto niet gevonden' });
     return 'fout' in r ? reply.code(400).send(r) : r;
   });
 
