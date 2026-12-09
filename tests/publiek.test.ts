@@ -138,3 +138,10 @@ test('ontbrekend adres en keuzes in behandeling blokkeren het interne concept ni
   assert.ok(nietBlokkerendVoorIntern("woning.json: 'adres' ontbreekt", false));
   assert.ok(!nietBlokkerendVoorIntern("woning.json: 'profiel' ontbreekt", false), 'andere generatorfouten blijven blokkeren');
 });
+
+test('navigatie: een dubbel label krijgt maar één link', () => {
+  const md = ['# hoofdstuk omgeving', 'nav: Omgeving', 'titel: Omgeving', '', '# hoofdstuk wonen-in', 'nav: Wonen in', 'titel: Wonen in', ''].join('\n');
+  const r = navigatieVoorKopers(md, 'Proefdorp');
+  assert.deepEqual(r.md.split('\n').filter((x) => x.startsWith('nav:')), ['nav: Omgeving']);
+  assert.ok(r.md.includes('titel: Wonen in de omgeving van Proefdorp'));
+});

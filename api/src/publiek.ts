@@ -83,6 +83,13 @@ export function navigatieVoorKopers(md: string, plaats?: string | null, objectde
       zet(x, 'nav', 'Omgeving');
     }
   }
+  // Twee links met hetzelfde label (bv. 'Omgeving' en 'Wonen in' → 'Omgeving'): alleen de eerste houdt een link.
+  const gezien = new Set<string>();
+  for (const x of hs) {
+    const n = x.nav == null || r[x.nav] === '\u0000' ? '' : waarde(x.nav).toLowerCase();
+    if (!n) continue;
+    if (gezien.has(n)) zet(x, 'nav', null); else gezien.add(n);
+  }
   return { md: r.filter((x) => x !== '\u0000').join('\n'), wijzigingen };
 }
 
