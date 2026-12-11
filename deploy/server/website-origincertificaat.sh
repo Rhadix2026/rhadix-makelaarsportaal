@@ -26,4 +26,5 @@ chmod 644 "$D/origin.pem"; chmod 600 "$D/origin.key"
 printf '%s\n' "$CERT" | openssl x509 -noout -subject -enddate -ext subjectAltName
 
 printf '%s\n' "$CERT" | openssl x509 -noout -checkhost "$DOMEIN" | grep -q 'does match' || echo "LET OP: het certificaat dekt $DOMEIN niet"
-echo "geplaatst in $D; koppel nu met: bash $(dirname "$0")/website-koppelen.sh $DOMEIN <slug>"
+if [ -e "/etc/nginx/sites-enabled/website-$DOMEIN" ]; then nginx -t && systemctl reload nginx && echo "geplaatst in $D en actief (website was al gekoppeld)"
+else echo "geplaatst in $D; koppel nu met: bash $(dirname "$0")/website-koppelen.sh $DOMEIN <slug>"; fi
