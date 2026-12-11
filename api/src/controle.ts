@@ -24,6 +24,14 @@ import { HERO_MINIMUM, kiesbaarAlsOpeningsbeeld, nietBlokkerendVoorIntern, PLAAT
 
 type Rij = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 
+/** Huisstijl van een kantoor voor een profiel, met dezelfde contrastregels als de import (null = kleuren van het profiel). */
+export async function kantoorHuisstijl(k: Rij, profiel: string | null) {
+  if (!k?.merkkleur || !profiel) return null;
+  const h = await huisstijlFuncties();
+  const v = h.huisstijlVoorstel([{ kleur: k.merkkleur, aandeel: 1 }, ...(k.detailkleur ? [{ kleur: k.detailkleur, aandeel: 0.5 }] : [])], h.laadProfiel(profiel));
+  return v ? { bron: `kantoor ${k.merknaam} (${k.huisstijl_herkomst === 'logo' ? 'uit het logo' : 'handmatig'})`, licht: v.licht, donker: v.donker, merk: v.merk, detail: k.detailkleur ?? v.detail, favicon: v.favicon } : null;
+}
+
 /** Vingerafdruk van alles wat in de export en de controle meetelt. */
 export async function vingerafdruk(c: pg.PoolClient, projectId: string) {
   const p = (await c.query(`SELECT naam, slug, adres, postcode, plaats, woningtype, profiel, domein, conceptadres, rechten->'bevestigd' AS rechten, openingsbeeld_id, kantoor_id
@@ -34,7 +42,9 @@ export async function vingerafdruk(c: pg.PoolClient, projectId: string) {
   const imp = await laatsteImport(c, projectId);
   // Redactie (teksten, foto's, volgorde, onderdelen) bepaalt de export mee.
   const r = (await c.query('SELECT soort, sleutel, waarde FROM redactie WHERE project_id = $1 ORDER BY soort, sleutel', [projectId])).rows;
-  return createHash('sha256').update(JSON.stringify({ p, g, b, k, imp: imp?.id ?? null, ...(r.length ? { r } : {}) })).digest('hex');
+  // Vastgezette vormgeving alleen als die er is: bestaande vingerafdrukken blijven gelijk.
+  const vg = (await c.query('SELECT vormgeving FROM project WHERE id = $1', [projectId])).rows[0]?.vormgeving ?? null;
+  return createHash('sha256').update(JSON.stringify({ p, g, b, k, imp: imp?.id ?? null, ...(r.length ? { r } : {}), ...(vg ? { vg } : {}) })).digest('hex');
 }
 
 const csvRij = (...w: (string | undefined | null)[]) => w.map((x) => (x ?? '').replace(/[;\n]/g, ' ')).join(';');
@@ -99,13 +109,8 @@ export async function exporteer(c: pg.PoolClient, projectId: string, map: string
     : o.brochure_logo ? { opslag: pad.get(o.brochure_logo.id)!.opslag } : null;
   if (logoBestand) { logo = `logo${extname(logoBestand.opslag).toLowerCase()}`; copyFileSync(opslagPad(logoBestand.opslag), join(map, logo)); }
 
-  // Huisstijl van het kantoor, met dezelfde contrastregels als de import.
-  let huisstijl = null;
-  if (k.merkkleur && p.profiel) {
-    const h = await huisstijlFuncties();
-    const v = h.huisstijlVoorstel([{ kleur: k.merkkleur, aandeel: 1 }, ...(k.detailkleur ? [{ kleur: k.detailkleur, aandeel: 0.5 }] : [])], h.laadProfiel(p.profiel));
-    if (v) huisstijl = { bron: `kantoor ${k.merknaam} (${k.huisstijl_herkomst === 'logo' ? 'uit het logo' : 'handmatig'})`, licht: v.licht, donker: v.donker, merk: v.merk, detail: k.detailkleur ?? v.detail, favicon: v.favicon };
-  }
+  // Huisstijl: de vastgezette vormgeving van het project (bij overzetten naar een ander kantoor), anders die van het kantoor.
+  const huisstijl = p.vormgeving?.vast ? (p.vormgeving.huisstijl ?? null) : await kantoorHuisstijl(k, p.profiel);
 
   // Feiten: alleen vastgelegde (niet afgewezen); goedgekeurd door ons = bevestigd.
   // Niet publiceren (financiële gegevens): wel vastgelegd, niet in de export naar de generator.

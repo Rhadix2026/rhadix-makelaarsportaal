@@ -221,9 +221,65 @@ export function ProjectDetail({ id, ik }: { id: string; ik: Ik }) {
         </Kaart>
         <Kaart titel="Voortgang"><Voortgang status={p.status} /></Kaart>
       </div>
+      <KantoorVanProject id={p.id} ik={ik} />
       <KeuzesMakelaar id={p.id} />
       <ConceptVersies id={p.id} />
     </>
+  );
+}
+
+/** Makelaarskantoor: contactgegevens en logo (kantoorregistratie leidend, brochure als controle) en overzetten
+ *  naar een ander kantoor (alleen platformbeheer). Alles in het project blijft behouden. */
+function KantoorVanProject({ id, ik }: { id: string; ik: Ik }) {
+  type V = { veld: string; brochure: string | null; kantoor: string | null; status: string };
+  type D = { controle: { kantoor: { id: string; naam: string; logo: boolean; merkkleur: string | null }; brochure: { gevonden: boolean; logo: boolean };
+    velden: V[]; logo_op_website: string; oordeel: string };
+    vormgeving: { vast: boolean; bron: string; op: string } | null; kandidaten: { id: string; merknaam: string; telefoon: string | null; email: string | null; logo: boolean }[] };
+  const [d, setD] = useState<D | null>(null);
+  const [naar, setNaar] = useState('');
+  const [reden, setReden] = useState('');
+  const [behouden, setBehouden] = useState(true);
+  const [melding, setMelding] = useState<{ goed: boolean; tekst: string } | null>(null);
+  const laad = () => api<D>(`/api/projecten/${id}/kantoor`).then(setD, () => {});
+  useEffect(() => { void laad(); }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!d) return null;
+  const doel = d.kandidaten.find((k) => k.id === naar);
+  async function zetOver() {
+    if (!doel || !confirm(`Project overzetten naar ${doel.merknaam}? Teksten, foto's, wijzigingen, concepten en publicaties blijven behouden; het nieuwe kantoor krijgt toegang, het huidige niet meer.`)) return;
+    try {
+      await api(`/api/projecten/${id}/kantoor`, { methode: 'PUT', data: { kantoor_id: naar, bevestigd: true, motivering: reden, vormgeving: behouden ? 'behouden' : 'kantoor' } });
+      setMelding({ goed: true, tekst: `Overgezet naar ${doel.merknaam}. Genereer een nieuw concept om de contactgegevens en het logo toe te passen.` });
+      setTimeout(() => location.reload(), 1200);
+    } catch (e) { setMelding({ goed: false, tekst: (e as Error).message }); }
+  }
+  const STATUS: Record<string, string> = { gelijk: 'gelijk', verschil: 'wijkt af', kantoor_leeg: 'ontbreekt bij kantoor', geen: 'niet in brochure' };
+  return (
+    <div style={{ marginTop: 16 }}>
+      <Kaart titel="Makelaarskantoor en contactgegevens">
+        <p className="bron">Op de website komen de contactgegevens en het logo van het kantoor (<strong>{d.controle.kantoor.naam}</strong>); de brochure dient als controle.
+          Logo op de website: {d.controle.logo_op_website === 'kantoor' ? 'van het kantoor' : d.controle.logo_op_website === 'brochure' ? 'uit de brochure (het kantoor heeft geen logo)' : 'geen'}.
+          {d.vormgeving?.vast && <> Vormgeving vastgezet ({d.vormgeving.bron}).</>}</p>
+        <table className="tabel"><thead><tr><th>Gegeven</th><th>Kantoor (leidend)</th><th>Brochure (controle)</th><th></th></tr></thead><tbody>
+          {d.controle.velden.map((v) => <tr key={v.veld}><td>{v.veld}</td><td>{v.kantoor ?? '—'}</td><td>{v.brochure ?? '—'}</td>
+            <td><span className={`badge badge-${v.status === 'gelijk' ? 'goed' : v.status === 'geen' ? 'info' : 'let-op'}`}>{STATUS[v.status] ?? v.status}</span></td></tr>)}
+        </tbody></table>
+        <p className="bron">{d.controle.oordeel}</p>
+        {ik.platformbeheer && d.kandidaten.length > 0 && (
+          <div style={{ marginTop: 12 }}>
+            <h3 style={{ fontSize: 15 }}>Overzetten naar een ander kantoor</h3>
+            <div className="rij" style={{ gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+              <select aria-label="Nieuw kantoor" value={naar} onChange={(e) => setNaar(e.target.value)}>
+                <option value="">Kies een kantoor…</option>
+                {d.kandidaten.map((k) => <option key={k.id} value={k.id}>{k.merknaam}{k.logo ? '' : ' (geen logo)'}</option>)}
+              </select>
+              <input aria-label="Reden" placeholder="Reden (verplicht)" value={reden} onChange={(e) => setReden(e.target.value)} />
+              <label className="bron"><input type="checkbox" checked={behouden} onChange={(e) => setBehouden(e.target.checked)} /> Goedgekeurde vormgeving behouden</label>
+              <button type="button" className="knop knop-primair" disabled={!naar || reden.trim().length < 3} onClick={() => void zetOver()}>Overzetten</button>
+            </div>
+          </div>)}
+        {melding && <p className={`melding melding-${melding.goed ? 'goed' : 'fout'}`}>{melding.tekst}</p>}
+      </Kaart>
+    </div>
   );
 }
 

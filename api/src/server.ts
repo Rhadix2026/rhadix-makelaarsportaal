@@ -29,6 +29,7 @@ import { miniatuur, opslagPad } from './opslag.ts';
 import { createReadStream } from 'node:fs';
 import { beoordeling, beslis, kwaliteitscontrole, snelleBeoordeling } from './controle.ts';
 import { registreerActiviteit } from './tijd.ts';
+import { kandidaatKantoren, kantoorControle, zetOver } from './kantoorwissel.ts';
 import { activeer, overzichtPublicatie, publicatieBestand, vraagPublicatieversie, zetOpenbaar } from './publicatie.ts';
 import { beoordeelConcept, conceptBestand, leesConcept, lijstConcepten, magGenereren, vraagConcept } from './concepten.ts';
 import { leesProject, lijstProjecten, maakProject, STATUSSEN, telling, valideerProject, wijzigProject, WONINGTYPEN } from './projecten.ts';
@@ -694,6 +695,24 @@ export function bouwApp() {
       if (aanvraag?.gewenst) return reply.type(b.type).send(metInternePlaatshouder(readFileSync(b.pad, 'utf8'), aanvraag));
     }
     return reply.type(b.type).send(createReadStream(b.pad));
+  });
+
+  // ── Makelaarskantoor van een project: controle tegen de brochure en overzetten (alleen platformbeheer) ──
+  app.get<{ Params: { id: string } }>('/api/projecten/:id/kantoor', async (req, reply) => {
+    if (!UUID.test(req.params.id)) return reply.code(404).send({ fout: 'Woningproject niet gevonden' });
+    const r = await alsGebruiker(req.gebruiker, async (c) => {
+      const controle = await kantoorControle(c, req.params.id);
+      if (!controle) return null;
+      const platform = (await c.query('SELECT app.is_platformbeheer() AS b')).rows[0].b as boolean;
+      const vormgeving = (await c.query('SELECT vormgeving FROM project WHERE id = $1', [req.params.id])).rows[0]?.vormgeving ?? null;
+      return { controle, vormgeving, kandidaten: platform ? await kandidaatKantoren(c, req.params.id) : [] };
+    });
+    return r ?? reply.code(404).send({ fout: 'Woningproject niet gevonden' });
+  });
+  app.put<{ Params: { id: string }; Body: Record<string, unknown> }>('/api/projecten/:id/kantoor', { preHandler: alleenPlatform }, async (req, reply) => {
+    if (!UUID.test(req.params.id)) return reply.code(404).send({ fout: 'Woningproject niet gevonden' });
+    const r = await alsGebruiker(req.gebruiker, (c) => zetOver(c, req.gebruiker, req.params.id, req.body ?? {}));
+    return 'fout' in r ? fout(reply, r as { fout: string; status?: number }) : r;
   });
 
   // ── Publicatie (alleen platformbeheer wijzigt; het eigen kantoor kan meekijken) ──────────────

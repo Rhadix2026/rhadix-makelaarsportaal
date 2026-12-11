@@ -157,3 +157,34 @@ Na het beschikbaar komen van de domeinnaam zijn alleen deze stappen nog nodig.
 - *Website afschermen* in de studio (direct);
 - *Terugzetten* naar een eerdere versie;
 - uiterste noodgreep: `website-ontkoppelen.sh <domein>`.
+
+## Project overzetten naar een ander makelaarskantoor
+
+Vanaf migratie 019. Is een project onder het verkeerde kantoor aangemaakt (bijvoorbeeld een testkantoor), dan kan het worden overgezet zonder het opnieuw aan te maken.
+
+**Waar:** projectpagina, kaart *Makelaarskantoor en contactgegevens* → *Overzetten*. Alleen platformbeheer; een reden is verplicht.
+
+**Wat blijft behouden**
+- aanlevering, teksten, foto's en gegevens;
+- besluiten en redactie;
+- concepten, publicatieversies en de website;
+- de korte naam en daarmee de websitemap.
+
+**Wat verandert**
+- Alle rijen gaan mee naar het nieuwe kantoor, in één transactie (`app.zet_project_over`).
+- Het oude kantoor verliest de toegang; het nieuwe krijgt die.
+
+**Vormgeving**
+- Standaard wordt de goedgekeurde vormgeving vastgezet (`project.vormgeving`, uit het nieuwste geaccepteerde concept). Een eigen merkkleur van het nieuwe kantoor verandert de goedgekeurde site dus niet.
+- Wie de huisstijl van het kantoor wél wil volgen, zet het vinkje *Goedgekeurde vormgeving behouden* uit.
+
+**Contactgegevens en logo**
+- Die komen bij de volgende conceptgeneratie automatisch van het nieuwe kantoor; de kantoorregistratie is leidend.
+- Zonder kantoorlogo wordt het logo uit de brochure gebruikt.
+- De kaart toont de kantoorgegevens naast die uit de brochure (controlebron) en meldt afwijkingen.
+
+**Daarna**
+1. Snelle beoordeling (de vrijgave vervalt, omdat de kantoorgegevens meetellen).
+2. Nieuw concept.
+3. Beoordelen en accepteren.
+4. Nieuwe publicatieversie.
