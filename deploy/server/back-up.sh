@@ -2,6 +2,7 @@
 # Dagelijkse externe back-up van het makelaarsportaal (productie), versleuteld met restic.
 #   - database: pg_dump (custom-formaat) uit de db-container
 #   - bestandsopslag: /srv/makelaarsportaal/opslag (brochures, foto's, imports, concepten)
+#   - gepubliceerde websites: /srv/makelaarsportaal-websites (versies, actieve versie, openbaar-markering)
 #   - configuratie: /srv/makelaarsportaal/.env (versleuteld in de back-up)
 #   - tellingen: rijen per tabel en sha256 van de opslag, voor de hersteltest
 # Doel en sleutels in /root/.config/makelaarsportaal/restic.env (chmod 600; zie LEESMIJ).
@@ -14,6 +15,7 @@ OMG="${MP_OMG:-/srv/makelaarsportaal}"
 PROJECT="${MP_PROJECT:-makelaarsportaal}"
 COMPOSE="${MP_COMPOSE:-$OMG/compose.yml}"
 WERK="${MP_BACKUP_WERK:-/srv/back-up}/actueel"
+WEBSITES="${MP_WEBSITES:-/srv/makelaarsportaal-websites}"
 LOGMAP="${MP_LOG:-/var/log/makelaarsportaal}"
 LOG="$LOGMAP/back-up.log"; mkdir -p "$LOGMAP"
 log() { echo "$(date -Is) $*" | tee -a "$LOG"; }
@@ -32,7 +34,9 @@ done > "$WERK/tellingen-exact.txt"
 cp "$OMG/.env" "$WERK/env" && chmod 600 "$WERK/env"
 
 restic snapshots >/dev/null 2>&1 || { log "restic-repository niet bereikbaar of niet geïnitialiseerd"; exit 1; }
-restic backup --quiet --tag dagelijks --host "$PROJECT" "$WERK" "$OMG/opslag"
+# De websitemap alleen als hij bestaat (vóór de eerste publicatie is er niets).
+EXTRA=(); [ -d "$WEBSITES" ] && EXTRA+=("$WEBSITES")
+restic backup --quiet --tag dagelijks --host "$PROJECT" "$WERK" "$OMG/opslag" "${EXTRA[@]}"
 restic forget --quiet --tag dagelijks --keep-daily 7 --keep-weekly 4 --keep-monthly 6 --prune
 log "back-up gereed: $(wc -l < "$WERK/opslag.sha256") bestanden, dump $(du -h "$WERK/studio.dump" | cut -f1)"
 date -Is > "$LOGMAP/back-up.laatst-geslaagd"

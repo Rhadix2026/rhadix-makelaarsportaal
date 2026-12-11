@@ -23,8 +23,10 @@ process.env.STUDIO_TEST = '1';
 // Bestanden van de tests in een eigen tijdelijke map, nooit in data/opslag.
 const opslag = mkdtempSync(join(tmpdir(), 'studio-test-opslag-'));
 process.env.STUDIO_OPSLAG = opslag;
+const websites = mkdtempSync(join(tmpdir(), 'studio-test-websites-'));
+process.env.STUDIO_WEBSITES = websites;
 // Na afloop opruimen: de opslag kan kopieën van de praktijkbrochure bevatten.
-process.on('exit', () => rmSync(opslag, { recursive: true, force: true }));
+process.on('exit', () => { rmSync(opslag, { recursive: true, force: true }); rmSync(websites, { recursive: true, force: true }); });
 // De beeldclassificatie (SigLIP, ±4 GB) draait niet in de geautomatiseerde tests; wel in de praktijktest.
 process.env.STUDIO_CLASSIFICATIE ??= 'uit';
 // Centrale Rhadix-login in de tests: een TIJDELIJK sleutelpaar, per testrun nieuw gemaakt. Nooit een

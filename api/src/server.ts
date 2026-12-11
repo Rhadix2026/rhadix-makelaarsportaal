@@ -29,6 +29,7 @@ import { miniatuur, opslagPad } from './opslag.ts';
 import { createReadStream } from 'node:fs';
 import { beoordeling, beslis, kwaliteitscontrole, snelleBeoordeling } from './controle.ts';
 import { registreerActiviteit } from './tijd.ts';
+import { activeer, overzichtPublicatie, publicatieBestand, vraagPublicatieversie, zetOpenbaar } from './publicatie.ts';
 import { beoordeelConcept, conceptBestand, leesConcept, lijstConcepten, magGenereren, vraagConcept } from './concepten.ts';
 import { leesProject, lijstProjecten, maakProject, STATUSSEN, telling, valideerProject, wijzigProject, WONINGTYPEN } from './projecten.ts';
 
@@ -74,15 +75,18 @@ function dbFout(e: unknown, reply: FastifyReply) {
 const VOORBEELD_GEHEIM = randomBytes(32);
 const VOORBEELD_DUUR_S = 2 * 60 * 60;
 const VOORBEELD_COOKIE = 'mp_voorbeeld';
-const voorbeeldHandtekening = (tok: string, tot: number) => createHmac('sha256', VOORBEELD_GEHEIM).update(`${tok}.${tot}`).digest('base64url');
-function voorbeeldCookie(tok: string) {
+// Ook voor de eindcontrole van een publicatieversie (/api/publicatie/<token>/): eigen pad in de handtekening.
+type Soort = 'voorbeeld' | 'publicatie';
+const voorbeeldHandtekening = (tok: string, tot: number, soort: Soort = 'voorbeeld') =>
+  createHmac('sha256', VOORBEELD_GEHEIM).update(soort === 'voorbeeld' ? `${tok}.${tot}` : `${soort}.${tok}.${tot}`).digest('base64url');
+function voorbeeldCookie(tok: string, soort: Soort = 'voorbeeld') {
   const tot = Math.floor(Date.now() / 1000) + VOORBEELD_DUUR_S;
-  return `${VOORBEELD_COOKIE}=${tot}.${voorbeeldHandtekening(tok, tot)}; Path=/api/voorbeeld/${tok}/; Max-Age=${VOORBEELD_DUUR_S}; HttpOnly; Secure; SameSite=None`;
+  return `${VOORBEELD_COOKIE}=${tot}.${voorbeeldHandtekening(tok, tot, soort)}; Path=/api/${soort}/${tok}/; Max-Age=${VOORBEELD_DUUR_S}; HttpOnly; Secure; SameSite=None`;
 }
-function geldigVoorbeeldCookie(req: FastifyRequest, tok: string) {
+function geldigVoorbeeldCookie(req: FastifyRequest, tok: string, soort: Soort = 'voorbeeld') {
   const [tot, sig] = (leesCookie(req.headers.cookie, VOORBEELD_COOKIE) ?? '').split('.');
   if (!tot || !sig || !(Number(tot) > Date.now() / 1000)) return false;
-  const verwacht = Buffer.from(voorbeeldHandtekening(tok, Number(tot))), echt = Buffer.from(sig);
+  const verwacht = Buffer.from(voorbeeldHandtekening(tok, Number(tot), soort)), echt = Buffer.from(sig);
   return verwacht.length === echt.length && timingSafeEqual(verwacht, echt);
 }
 
@@ -106,6 +110,8 @@ export function bouwApp() {
     // Preview van een concept: toegang via het geheime voorbeeldtoken in het pad (alleen lezen).
     // Preview van een concept: eigen toegangscontrole in de route (aanmelding of previewcookie).
     if (req.method === 'GET' && req.url.startsWith('/api/voorbeeld/')) return;
+    // Eindcontrole van een publicatieversie: idem (aanmelding of cookie), toegang in de route.
+    if (req.method === 'GET' && req.url.startsWith('/api/publicatie/')) return;
     const a = await aanmelding(req);
     if (a && 'gebruiker' in a) {
       // Het Rhadix-cookie gaat naar elke rhadix.nl-app (SameSite=Lax); wijzigingen daarom alleen met
@@ -687,6 +693,50 @@ export function bouwApp() {
       const aanvraag = await aanvraagBijConcept(pool, rij!.project_id, rij!.aangemaakt_op);
       if (aanvraag?.gewenst) return reply.type(b.type).send(metInternePlaatshouder(readFileSync(b.pad, 'utf8'), aanvraag));
     }
+    return reply.type(b.type).send(createReadStream(b.pad));
+  });
+
+  // ── Publicatie (alleen platformbeheer wijzigt; het eigen kantoor kan meekijken) ──────────────
+  app.get<{ Params: { id: string } }>('/api/projecten/:id/publicatie', async (req, reply) => {
+    if (!UUID.test(req.params.id)) return reply.code(404).send({ fout: 'Woningproject niet gevonden' });
+    return (await alsGebruiker(req.gebruiker, (c) => overzichtPublicatie(c, req.params.id))) ?? reply.code(404).send({ fout: 'Woningproject niet gevonden' });
+  });
+  app.post<{ Params: { id: string }; Body: Record<string, unknown> }>('/api/projecten/:id/publicaties', { preHandler: alleenPlatform }, async (req, reply) => {
+    if (!UUID.test(req.params.id)) return reply.code(404).send({ fout: 'Woningproject niet gevonden' });
+    let r: Awaited<ReturnType<typeof vraagPublicatieversie>>;
+    try { r = await alsGebruiker(req.gebruiker, (c) => vraagPublicatieversie(c, req.gebruiker, req.params.id, req.body ?? {})); }
+    catch (e) { if (alLopend(e)) return reply.code(409).send({ fout: LOPEND }); throw e; }
+    if ('fout' in r) return fout(reply, r as { fout: string; status?: number });
+    void wekVerwerker();
+    return reply.code(202).send(r.verwerking);
+  });
+  app.put<{ Params: { id: string }; Body: Record<string, unknown> }>('/api/projecten/:id/website/actief', { preHandler: alleenPlatform }, async (req, reply) => {
+    if (!UUID.test(req.params.id)) return reply.code(404).send({ fout: 'Woningproject niet gevonden' });
+    const r = await alsGebruiker(req.gebruiker, (c) => activeer(c, req.gebruiker, req.params.id, req.body ?? {}));
+    return 'fout' in r ? fout(reply, r as { fout: string; status?: number }) : r;
+  });
+  app.put<{ Params: { id: string }; Body: Record<string, unknown> }>('/api/projecten/:id/website/openbaar', { preHandler: alleenPlatform }, async (req, reply) => {
+    if (!UUID.test(req.params.id)) return reply.code(404).send({ fout: 'Woningproject niet gevonden' });
+    const r = await alsGebruiker(req.gebruiker, (c) => zetOpenbaar(c, req.gebruiker, req.params.id, req.body ?? {}));
+    return 'fout' in r ? fout(reply, r as { fout: string; status?: number }) : r;
+  });
+  // Eindcontrole van een publicatieversie: precies de bestanden die de webserver zal tonen, afgeschermd zoals de preview.
+  app.get<{ Params: { token: string; '*': string } }>('/api/publicatie/:token/*', async (req, reply) => {
+    const tok = req.params.token;
+    if (!/^[A-Za-z0-9_-]{40,64}$/.test(tok)) return reply.code(404).send({ fout: 'Niet gevonden' });
+    const KOLOMMEN = 'SELECT map FROM publicatie WHERE controle_token = $1';
+    let rij: { map: string } | undefined;
+    if (!config.voorbeeldAfgeschermd || geldigVoorbeeldCookie(req, tok, 'publicatie')) rij = (await pool.query(KOLOMMEN, [tok])).rows[0];
+    else {
+      const a = await aanmelding(req);
+      if (a && 'gebruiker' in a) rij = await alsGebruiker(a.gebruiker, async (c) => (await c.query(KOLOMMEN, [tok])).rows[0]);
+      if (rij) reply.header('set-cookie', voorbeeldCookie(tok, 'publicatie'));
+    }
+    const b = rij && publicatieBestand(rij.map, req.params['*']);
+    if (!b) return reply.code(404).send({ fout: 'Niet gevonden' });
+    reply.header('content-security-policy', "sandbox allow-scripts; frame-ancestors 'self'").header('referrer-policy', 'no-referrer')
+      .header('x-robots-tag', 'noindex, nofollow').header('x-content-type-options', 'nosniff').header('cache-control', 'private, max-age=300');
+    if (b.type === 'font/woff2') reply.header('access-control-allow-origin', '*');
     return reply.type(b.type).send(createReadStream(b.pad));
   });
 

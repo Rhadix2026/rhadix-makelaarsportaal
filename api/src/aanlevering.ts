@@ -238,6 +238,18 @@ export async function verwerkVolgende(): Promise<boolean> {
       await alsGebruiker(v.aangevraagd_door, (c) => k.registreer(c, v, voor.meta, r, Date.now() - t0, eind));
       return true;
     }
+    if (v.soort === 'publicatie') {
+      // Publicatieversie: voorbereiden in de studio, bouwen/toetsen/vergelijken/plaatsen in het kindproces.
+      const pm = await import('./publicatie.ts');
+      voortgang = schrijver(new ConceptVolger(), schrijf);
+      await voortgang.nu();
+      const voor = await alsGebruiker(v.aangevraagd_door, (c) => pm.bereidPublicatieVoor(c, v));
+      const r = await draaiKind(voor.invoer, (g) => voortgang?.gebeurtenis(g));
+      voortgang.gebeurtenis({ soort: 'concept', stap: 'opslaan', status: 'start' });
+      await voortgang.nu(); await voortgang.stop();
+      await alsGebruiker(v.aangevraagd_door, (c) => pm.registreerPublicatie(c, v, voor.meta, r, Date.now() - t0));
+      return true;
+    }
     if (v.soort === 'brochure-import') {
       const b = (await pool.query('SELECT opslag FROM bestand WHERE id = $1', [v.bestand_id])).rows[0];
       uitmap = `projecten/${v.project_id}/import/${v.volgnummer}`;

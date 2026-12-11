@@ -209,6 +209,7 @@ export function ConceptScherm({ id, ik, versie }: { id: string; ik: Ik; versie?:
               {loopt ? 'Concept wordt gemaakt…' : d.concepten.length ? `Nieuwe conceptversie (v${d.concepten[0].versie + 1})` : 'Genereer concept'}</button>
             {!d.mag_genereren.ok && <div className="bron">{d.mag_genereren.reden}</div>}
             <div className="bron" style={{ marginTop: 6 }}><a href={`#/projecten/${id}/redactie`}>Redactie: teksten, foto's en hoofdstukken →</a></div>
+            <div className="bron" style={{ marginTop: 6 }}><a href={`#/projecten/${id}/publicatie`}>Publicatie: website publiceren en terugzetten →</a></div>
           </div>
         )}
       </div>

@@ -1,0 +1,60 @@
+# Woningwebsite {{DOMEIN}} (studioproject {{SLUG}}).
+# Gemaakt door deploy/server/website-koppelen.sh: niet met de hand wijzigen, opnieuw genereren.
+#
+# Toont /srv/makelaarsportaal-websites/{{SLUG}}/actief: de publicatieversie die de studio actief heeft gemaakt
+# (publiceren en terugzetten wisselen alleen die verwijzing; geen herstart nodig).
+# Afgeschermd (wachtwoord, niet indexeren) zolang het bestand 'openbaar' ontbreekt; dat zet de studio pas
+# bij "Website openbaar maken", na uitdrukkelijk akkoord.
+# Alleen via Cloudflare bereikbaar (firewall: 443 alleen voor de Cloudflare-adressen), TLS met het
+# Cloudflare-origincertificaat van deze domeinnaam (SSL/TLS-modus Full (strict)).
+server {
+  listen 443 ssl http2;
+  listen [::]:443 ssl http2;
+  server_name {{DOMEIN}} www.{{DOMEIN}};
+  ssl_certificate     /etc/ssl/websites/{{DOMEIN}}/origin.pem;
+  ssl_certificate_key /etc/ssl/websites/{{DOMEIN}}/origin.key;
+
+  root  /srv/makelaarsportaal-websites/{{SLUG}}/actief;
+  index index.html;
+  charset utf-8;
+  client_max_body_size 1k;
+  access_log /var/log/nginx/website-{{DOMEIN}}.access.log;
+  error_log  /var/log/nginx/website-{{DOMEIN}}.error.log warn;
+
+  gzip on;
+  gzip_vary on;
+  gzip_proxied any;
+  gzip_comp_level 6;
+  gzip_types text/css application/javascript image/svg+xml application/xml text/plain;
+
+  set $mp_toegang "Woningwebsite (nog niet openbaar)";
+  set $mp_robots  "noindex, nofollow";
+  set $mp_hsts    "";
+  if (-f /srv/makelaarsportaal-websites/{{SLUG}}/openbaar) {
+    set $mp_toegang off;
+    set $mp_robots  "";
+    set $mp_hsts    "max-age=31536000";
+  }
+  auth_basic           $mp_toegang;
+  auth_basic_user_file /etc/nginx/websites/{{DOMEIN}}.htpasswd;
+
+  # Eén adres: www verwijst door naar het domein zelf.
+  if ($host = www.{{DOMEIN}}) { return 301 https://{{DOMEIN}}$request_uri; }
+
+  # De pagina (en robots/sitemap) altijd opnieuw valideren: een nieuwe publicatie is direct zichtbaar.
+  location = / {
+    include snippets/makelaarsportaal-website-koppen.conf;
+    add_header Cache-Control "no-cache" always;
+    try_files /index.html =404;
+  }
+  location ~* \.(html|xml|txt)$ {
+    include snippets/makelaarsportaal-website-koppen.conf;
+    add_header Cache-Control "no-cache" always;
+    try_files $uri =404;
+  }
+  location / {
+    include snippets/makelaarsportaal-website-koppen.conf;
+    add_header Cache-Control $mp_website_cache always;
+    try_files $uri =404;
+  }
+}

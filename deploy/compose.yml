@@ -21,12 +21,15 @@ x-app: &app
   volumes:
     - ${MP_DATA:?MP_DATA ontbreekt}/opslag:/srv/opslag
     - ${MP_MODELLEN:?MP_MODELLEN ontbreekt}/hf:/opt/generator/.cache/ai/hf:ro
+    # Gepubliceerde woningwebsites (los van de opslag); de host-nginx toont <map>/<slug>/actief.
+    - ${MP_WEBSITES:-/srv/makelaarsportaal-websites}:/srv/websites
   environment: &app-env
     STUDIO_DB_URL: postgres://studio:${MP_DB_WACHTWOORD:?MP_DB_WACHTWOORD ontbreekt}@db:5432/studio
     STUDIO_OMGEVING: ${MP_OMGEVING:-productie}
     STUDIO_HERKOMST: ${MP_HERKOMST:?MP_HERKOMST ontbreekt}
     STUDIO_COOKIE_SECURE: ${MP_COOKIE_SECURE:-1}
     STUDIO_INACTIVITEIT_MIN: "5"
+    STUDIO_WEBSITES: /srv/websites
     # Centrale Rhadix-login: alleen de PUBLIEKE sleutel van het platform (test: Datavalidatie staging).
     STUDIO_SSO_SLEUTEL: ${MP_SSO_SLEUTEL:-}
     STUDIO_SSO_PLATFORM: ${MP_SSO_PLATFORM:-}

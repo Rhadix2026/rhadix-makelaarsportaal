@@ -16,6 +16,8 @@ import { config } from './config.ts';
 import { kiesbaarAlsOpeningsbeeld, nietBlokkerendVoorIntern } from './fasen.ts';
 import { generatorCommit, generatorVersie, sharp, valideerManifest } from './generator.ts';
 import { leesBouwstap, voortgangRegel, type Gebeurtenis } from './voortgang.ts';
+import { alleBestanden, siteVingerafdruk, vergelijkSites } from './sitevergelijking.ts';
+import { linkSync, statSync } from 'node:fs';
 
 /** Voortgang naar de verwerker (stderr, regel '##voortgang {json}'); stdout blijft alleen het resultaat. */
 const meld = (g: Gebeurtenis) => { process.stderr.write(voortgangRegel(g)); };
@@ -32,9 +34,11 @@ async function classificeer(paden: string[]) {
 const gen = (rel: string) => import(pathToFileURL(join(config.generator, rel)).href);
 
 type Beeld = { id: string; pad: string; dhash?: string | null };
-type Invoer = { pdf?: string; uit?: string; fotos: { id: string; pad: string }[]; classificeer: boolean; concept?: Concept;
+type Invoer = { pdf?: string; uit?: string; fotos: { id: string; pad: string }[]; classificeer: boolean; concept?: Concept; publicatie?: Publicatie;
   /** Brochurefoto's koppelen aan de originelen (losse foto's). Bij een import komen de brochurefoto's uit de import zelf. */
   koppel?: { brochure: Beeld[]; originelen: Beeld[] } };
+type Publicatie = { bron: string; woning: string; site: string; conceptSite: string; conceptAdres: string; generatorCommit: string; doel: string;
+  wijziging: { canonical: string; index: boolean; omschrijving: string | null; verificatie: Record<string, string> } };
 type Concept = { aanlevering: string; woning: string; site: string; ontwerpsysteem: string; classificaties: Record<string, Record<string, unknown>>; classificeer: boolean };
 
 /** Een mp-opdracht in de productie-instantie (cwd daar; schrijft alleen in genegeerde mappen en in --uit).
@@ -154,6 +158,90 @@ async function concept(k: Concept) {
   };
 }
 
+/** Runbestanden van mp (.cache/<slug>-*, metingen/<slug>-*) bevatten woninggegevens: naar de eigen map verplaatsen. */
+function verplaatsRunbestanden(slug: string, log: string) {
+  mkdirSync(log, { recursive: true });
+  for (const sub of ['.cache', 'metingen']) {
+    const d = join(config.generator, sub);
+    if (!existsSync(d)) continue;
+    for (const f of readdirSync(d).filter((x) => x.startsWith(`${slug}-`))) { cpSync(join(d, f), join(log, `${sub.replace('.', '')}-${f}`)); rmSync(join(d, f), { force: true }); }
+  }
+}
+
+/** Kopie van een map; bronbeelden (media/) als harde koppeling: die worden nooit gewijzigd. Al het andere echt gekopieerd. */
+function kopieerWoning(bron: string, doel: string) {
+  rmSync(doel, { recursive: true, force: true });
+  for (const f of alleBestanden(bron)) {
+    const van = join(bron, f), naar = join(doel, f);
+    mkdirSync(dirname(naar), { recursive: true });
+    if (f.startsWith('media/')) { try { linkSync(van, naar); continue; } catch { /* ander bestandssysteem: kopiëren */ } }
+    cpSync(van, naar);
+  }
+}
+
+/**
+ * Publicatieversie: opnieuw bouwen uit de bevroren invoer van het geaccepteerde concept, met alleen de
+ * publicatie-instellingen gewijzigd; toetsen (mp kwaliteit); vergelijken met de goedgekeurde preview; en de
+ * site in de websitemap plaatsen (nog niet actief). Raakt de database niet.
+ */
+async function publicatie(p: Publicatie) {
+  const tijden: Record<string, number> = {};
+  if (generatorCommit() !== p.generatorCommit)
+    throw new Error(`de generator (${generatorCommit().slice(0, 7)}) is niet meer dezelfde als bij het goedgekeurde concept (${p.generatorCommit.slice(0, 7)}); genereer en beoordeel eerst een nieuw concept`);
+  let t = performance.now();
+  meld({ soort: 'concept', stap: 'voorbereiden', status: 'start' });
+  kopieerWoning(p.bron, p.woning);
+  // Een nieuw bestand (de kopie is geen koppeling, maar zeker is zeker): het manifest van het concept blijft onaangeroerd.
+  const mpad = join(p.woning, 'manifest.json');
+  const manifest = JSON.parse(readFileSync(mpad, 'utf8'));
+  rmSync(mpad);
+  const w = p.wijziging;
+  manifest.site = { ...manifest.site, canonical: w.canonical, index: w.index, ...(w.omschrijving ? { omschrijving: w.omschrijving } : {}) };
+  if (w.omschrijving && manifest.site.og) manifest.site.og = { ...manifest.site.og, omschrijving: w.omschrijving };
+  manifest.feiten = (manifest.feiten ?? []).map((f: { sleutel: string; verificatie?: string }) => (w.verificatie[f.sleutel] ? { ...f, verificatie: w.verificatie[f.sleutel] } : f));
+  const schema = valideerManifest(manifest);
+  if (schema.length) throw new Error(`manifest ongeldig: ${schema.join('; ')}`);
+  writeFileSync(mpad, JSON.stringify(manifest, null, 2) + '\n');
+  tijden.voorbereiden = Math.round(performance.now() - t);
+  meld({ soort: 'concept', stap: 'voorbereiden', status: 'klaar' });
+  meld({ soort: 'concept', stap: 'woningmap', status: 'klaar' });
+
+  meld({ soort: 'concept', stap: 'bouwen', status: 'start' });
+  const bouw = await mp(['bouw', p.woning, '--uit', p.site], (r) => { const s = leesBouwstap(r); if (s) meld({ soort: 'bouwstap', ...s }); });
+  tijden.bouw = bouw.ms;
+  if (!existsSync(`${p.site}.bouw.json`)) throw new Error(`mp bouw mislukt: ${bouw.uit.split('\n').filter((r) => /✗|Error|fout/i.test(r)).slice(0, 4).join(' | ') || `code ${bouw.code}`}`);
+  meld({ soort: 'concept', stap: 'bouwen', status: 'klaar' });
+  meld({ soort: 'concept', stap: 'kwaliteit', status: 'start' });
+  const kw = await mp(['kwaliteit', p.woning, '--uit', p.site]);
+  tijden.kwaliteit = kw.ms;
+  meld({ soort: 'concept', stap: 'kwaliteit', status: 'klaar' });
+  verplaatsRunbestanden(p.woning.split('/').pop()!, join(dirname(p.site), 'generator-log'));
+
+  t = performance.now();
+  const vergelijking = vergelijkSites(p.conceptSite, p.site, p.conceptAdres, w.canonical);
+  tijden.vergelijken = Math.round(performance.now() - t);
+  // In de websitemap plaatsen (los van de studio-opslag); nog niet actief.
+  t = performance.now();
+  rmSync(p.doel, { recursive: true, force: true });
+  mkdirSync(dirname(p.doel), { recursive: true });
+  cpSync(p.site, p.doel, { recursive: true });
+  const site_vingerafdruk = siteVingerafdruk(p.doel);
+  if (site_vingerafdruk !== siteVingerafdruk(p.site)) throw new Error('kopie naar de websitemap is niet gelijk aan de gebouwde site');
+  const omvang = alleBestanden(p.doel).reduce((n, f) => n + statSync(join(p.doel, f)).size, 0);
+  // De gebouwde site staat nu in de websitemap; de kopie in de studio-opslag is overbodig.
+  rmSync(p.site, { recursive: true, force: true });
+  tijden.plaatsen = Math.round(performance.now() - t);
+
+  const b = JSON.parse(readFileSync(`${p.site}.bouw.json`, 'utf8'));
+  const kwaliteit = existsSync(`${p.site}.kwaliteit.json`) ? JSON.parse(readFileSync(`${p.site}.kwaliteit.json`, 'utf8')) : null;
+  return {
+    generator_commit: generatorCommit(), tijden_ms: tijden, vergelijking, site_vingerafdruk, omvang: { bytes: omvang, bestanden: vergelijking.bestanden },
+    bouw: { vingerafdruk: b.vingerafdruk, gebouwd: b.gebouwd, exit: bouw.code },
+    kwaliteit: kwaliteit && { blokkerend: kwaliteit.blokkerend, meetwaarden: kwaliteit.meetwaarden, waarschuwingen: kwaliteit.waarschuwingen,
+      publiceerbaar: kwaliteit.publiceerbaar, redenen: kwaliteit.redenen, exit: kw.code },
+  };
+}
+
 async function dhash(bytes: Buffer) {
   // Zelfde dHash als packages/media en packages/aanlevering (9×8 grijs, na EXIF-rotatie).
   const { data } = await sharp(bytes).rotate().greyscale().resize(9, 8, { fit: 'fill' }).raw().toBuffer({ resolveWithObject: true });
@@ -164,6 +252,7 @@ async function dhash(bytes: Buffer) {
 async function main() {
   const invoer: Invoer = JSON.parse(readFileSync(0, 'utf8'));
   if (invoer.concept) { process.stdout.write(JSON.stringify(await concept(invoer.concept))); return; }
+  if (invoer.publicatie) { process.stdout.write(JSON.stringify(await publicatie(invoer.publicatie))); return; }
   const tijden: Record<string, number> = {};
   const uit: Record<string, unknown> = { beelden: [], classificatie: null };
 

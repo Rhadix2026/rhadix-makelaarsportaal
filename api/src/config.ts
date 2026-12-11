@@ -35,6 +35,9 @@ export const config = {
   webPoort: Number(env.STUDIO_WEB_POORT ?? 5480),
   // Opslag van aangeleverde bestanden en importresultaten (klantgegevens; data/ staat niet in git).
   opslag: pad(env.STUDIO_OPSLAG ?? join(ROOT, 'data', 'opslag')),
+  // Websitemap: gepubliceerde woningwebsites (per woning de versies en de actieve versie), los van de opslag.
+  // De webserver toont <websites>/<slug>/actief; zie deploy/server/website-koppelen.sh.
+  websites: pad(env.STUDIO_WEBSITES ?? join(ROOT, 'data', 'websites')),
   // Lokale beeldclassificatie (SigLIP) bij verwerkingen; 'uit' slaat haar over (tests).
   classificatie: env.STUDIO_CLASSIFICATIE !== 'uit',
   // Inactiviteitsgrens voor de actieve gebruikerstijd: een langere pauze tussen twee interacties telt niet mee.
@@ -78,5 +81,7 @@ if (IS_TEST && new URL(config.dbUrl).pathname !== '/studio_test')
   throw new Error(`tests mogen alleen de database studio_test gebruiken (nu: ${new URL(config.dbUrl).pathname.slice(1)})`);
 if (IS_TEST && config.opslag === join(ROOT, 'data', 'opslag'))
   throw new Error('tests mogen de echte opslag (data/opslag) niet gebruiken; zet STUDIO_OPSLAG');
+if (IS_TEST && config.websites === join(ROOT, 'data', 'websites'))
+  throw new Error('tests mogen de echte websitemap (data/websites) niet gebruiken; zet STUDIO_WEBSITES');
 // De database is nooit extern: lokaal 127.0.0.1, online de service 'db' op het interne Compose-netwerk.
 if (!/@(127\.0\.0\.1|localhost|db):/.test(config.dbUrl)) throw new Error('STUDIO_DB_URL moet naar 127.0.0.1 (lokaal) of db (intern containernetwerk) wijzen');
