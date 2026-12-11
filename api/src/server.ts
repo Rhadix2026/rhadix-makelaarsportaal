@@ -29,7 +29,7 @@ import { miniatuur, opslagPad } from './opslag.ts';
 import { createReadStream } from 'node:fs';
 import { beoordeling, beslis, kwaliteitscontrole, snelleBeoordeling } from './controle.ts';
 import { registreerActiviteit } from './tijd.ts';
-import { kandidaatKantoren, kantoorControle, zetOver } from './kantoorwissel.ts';
+import { kandidaatKantoren, kantoorControle, zetOver, zetVormgeving } from './kantoorwissel.ts';
 import { activeer, overzichtPublicatie, publicatieBestand, vraagPublicatieversie, zetOpenbaar } from './publicatie.ts';
 import { beoordeelConcept, conceptBestand, leesConcept, lijstConcepten, magGenereren, vraagConcept } from './concepten.ts';
 import { leesProject, lijstProjecten, maakProject, STATUSSEN, telling, valideerProject, wijzigProject, WONINGTYPEN } from './projecten.ts';
@@ -712,6 +712,12 @@ export function bouwApp() {
   app.put<{ Params: { id: string }; Body: Record<string, unknown> }>('/api/projecten/:id/kantoor', { preHandler: alleenPlatform }, async (req, reply) => {
     if (!UUID.test(req.params.id)) return reply.code(404).send({ fout: 'Woningproject niet gevonden' });
     const r = await alsGebruiker(req.gebruiker, (c) => zetOver(c, req.gebruiker, req.params.id, req.body ?? {}));
+    return 'fout' in r ? fout(reply, r as { fout: string; status?: number }) : r;
+  });
+
+  app.put<{ Params: { id: string }; Body: Record<string, unknown> }>('/api/projecten/:id/vormgeving', { preHandler: alleenPlatform }, async (req, reply) => {
+    if (!UUID.test(req.params.id)) return reply.code(404).send({ fout: 'Woningproject niet gevonden' });
+    const r = await alsGebruiker(req.gebruiker, (c) => zetVormgeving(c, req.gebruiker, req.params.id, req.body ?? {}));
     return 'fout' in r ? fout(reply, r as { fout: string; status?: number }) : r;
   });
 

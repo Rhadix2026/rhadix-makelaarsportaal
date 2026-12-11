@@ -252,13 +252,21 @@ function KantoorVanProject({ id, ik }: { id: string; ik: Ik }) {
       setTimeout(() => location.reload(), 1200);
     } catch (e) { setMelding({ goed: false, tekst: (e as Error).message }); }
   }
+  async function vormgeving(vast: boolean) {
+    const reden = prompt(vast ? 'Goedgekeurde vormgeving vastzetten (kleuren van het nieuwste geaccepteerde concept). Reden?' : 'Vormgeving weer laten volgen door de huisstijl van het kantoor. Reden?');
+    if (!reden) return;
+    try { await api(`/api/projecten/${id}/vormgeving`, { methode: 'PUT', data: { vast, motivering: reden } }); setMelding({ goed: true, tekst: vast ? 'Vormgeving vastgezet; geldt vanaf het volgende concept.' : 'De vormgeving volgt nu het kantoor.' }); void laad(); }
+    catch (e) { setMelding({ goed: false, tekst: (e as Error).message }); }
+  }
   const STATUS: Record<string, string> = { gelijk: 'gelijk', verschil: 'wijkt af', kantoor_leeg: 'ontbreekt bij kantoor', geen: 'niet in brochure' };
   return (
     <div style={{ marginTop: 16 }}>
       <Kaart titel="Makelaarskantoor en contactgegevens">
         <p className="bron">Op de website komen de contactgegevens en het logo van het kantoor (<strong>{d.controle.kantoor.naam}</strong>); de brochure dient als controle.
           Logo op de website: {d.controle.logo_op_website === 'kantoor' ? 'van het kantoor' : d.controle.logo_op_website === 'brochure' ? 'uit de brochure (het kantoor heeft geen logo)' : 'geen'}.
-          {d.vormgeving?.vast && <> Vormgeving vastgezet ({d.vormgeving.bron}).</>}</p>
+          {d.vormgeving?.vast ? <> Vormgeving vastgezet ({d.vormgeving.bron}).</> : <> De vormgeving (kleuren) volgt de huisstijl van het kantoor.</>}
+          {ik.platformbeheer && <> <button type="button" className="knop knop-lijn knop-klein" onClick={() => void vormgeving(!d.vormgeving?.vast)}>
+            {d.vormgeving?.vast ? 'Huisstijl van het kantoor volgen' : 'Goedgekeurde vormgeving vastzetten'}</button></>}</p>
         <table className="tabel"><thead><tr><th>Gegeven</th><th>Kantoor (leidend)</th><th>Brochure (controle)</th><th></th></tr></thead><tbody>
           {d.controle.velden.map((v) => <tr key={v.veld}><td>{v.veld}</td><td>{v.kantoor ?? '—'}</td><td>{v.brochure ?? '—'}</td>
             <td><span className={`badge badge-${v.status === 'gelijk' ? 'goed' : v.status === 'geen' ? 'info' : 'let-op'}`}>{STATUS[v.status] ?? v.status}</span></td></tr>)}

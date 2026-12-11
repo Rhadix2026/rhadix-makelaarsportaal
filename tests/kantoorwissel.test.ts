@@ -109,4 +109,13 @@ test('Markt 27: overzetten naar het juiste kantoor, alles behouden, contact en l
   assert.ok(readdirSync(opslagPad(`${k2map}/site/img`)).some((f) => f.startsWith('makelaar-logo')), 'logo van het kantoor op de site');
   assert.equal(stijl(html2), stijl(html1), 'vormgeving (CSS) identiek aan het goedgekeurde concept');
   assert.match(html2, /Handmatige titel/, 'redactiewijziging behouden');
+
+  // Vormgeving los vastzetten/vrijgeven (zonder overzetten), alleen platformbeheer, met reden.
+  assert.equal((await req('b', 'PUT', `/api/projecten/${P}/vormgeving`, { vast: false, motivering: 'test' })).statusCode, 403);
+  assert.equal((await req('beheer', 'PUT', `/api/projecten/${P}/vormgeving`, { vast: true, motivering: 'test' })).statusCode, 409, 'staat al vast');
+  assert.equal((await req('beheer', 'PUT', `/api/projecten/${P}/vormgeving`, { vast: false, motivering: 'huisstijl kantoor' })).statusCode, 200);
+  assert.equal((await pool.query('SELECT vormgeving FROM project WHERE id = $1', [P])).rows[0].vormgeving, null);
+  const vg = await req('beheer', 'PUT', `/api/projecten/${P}/vormgeving`, { vast: true, motivering: 'goedgekeurde vormgeving' });
+  assert.equal(vg.statusCode, 200); assert.match(vg.json().vormgeving.bron, /goedgekeurd concept v1/);
+  assert.deepEqual((await pool.query("SELECT handeling FROM besluit WHERE project_id = $1 AND onderwerp = 'vormgeving' ORDER BY op, id", [P])).rows.map((r) => r.handeling), ['volgt het kantoor', 'vastgezet']);
 });

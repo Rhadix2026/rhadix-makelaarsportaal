@@ -175,6 +175,7 @@ Vanaf migratie 019. Is een project onder het verkeerde kantoor aangemaakt (bijvo
 - Het oude kantoor verliest de toegang; het nieuwe krijgt die.
 
 **Vormgeving**
+- Ook zonder overzetten kan platformbeheer de goedgekeurde vormgeving vastzetten of weer laten volgen. Gebruik dit bijvoorbeeld als het kantoor later een eigen huisstijl krijgt (logo met merkkleur) terwijl een goedgekeurde site ongewijzigd moet blijven. Dat gaat via de projectpagina, of met `PUT /api/projecten/:id/vormgeving`.
 - Standaard wordt de goedgekeurde vormgeving vastgezet (`project.vormgeving`, uit het nieuwste geaccepteerde concept). Een eigen merkkleur van het nieuwe kantoor verandert de goedgekeurde site dus niet.
 - Wie de huisstijl van het kantoor wél wil volgen, zet het vinkje *Goedgekeurde vormgeving behouden* uit.
 
