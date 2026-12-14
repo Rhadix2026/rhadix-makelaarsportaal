@@ -48,7 +48,9 @@ export async function vingerafdruk(c: pg.PoolClient, projectId: string) {
   // Een berekende zonnestudie telt alleen mee als die er is (bestaande vingerafdrukken blijven gelijk).
   const zsPad = opslagPad(`projecten/${projectId}/zonstudie/index.json`);
   const zs = existsSync(zsPad) ? createHash('sha256').update(readFileSync(zsPad)).digest('hex') : null;
-  return createHash('sha256').update(JSON.stringify({ p, g, b, k, imp: imp?.id ?? null, ...(r.length ? { r } : {}), ...(vg ? { vg } : {}), ...(zs ? { zs } : {}) })).digest('hex');
+  const owPad = opslagPad(`projecten/${projectId}/ontwerp.json`);
+  const ow = existsSync(owPad) ? createHash('sha256').update(readFileSync(owPad)).digest('hex') : null;
+  return createHash('sha256').update(JSON.stringify({ p, g, b, k, imp: imp?.id ?? null, ...(r.length ? { r } : {}), ...(vg ? { vg } : {}), ...(zs ? { zs } : {}), ...(ow ? { ow } : {}) })).digest('hex');
 }
 
 const csvRij = (...w: (string | undefined | null)[]) => w.map((x) => (x ?? '').replace(/[;\n]/g, ' ')).join(';');
@@ -149,6 +151,9 @@ export async function exporteer(c: pg.PoolClient, projectId: string, map: string
     // Zon & schaduw: alleen als de visualisatie is aangevraagd én er een berekende studie in de opslag staat
     // (projecten/<id>/zonstudie/index.json). Zonder berekening niets: de preview toont dan de interne plaatshouder.
     ...(await zonstudieVoorExport(c, projectId, map, imp.rapport.objectdelen ?? [])),
+    // Vaste projectcompositie (projecten/<id>/ontwerp.json): het project volgt bewust een referentieontwerp
+    // (ontwerpsysteem, merk, navigatie, compositie) in plaats van de automatische compositie.
+    ...vasteCompositie(projectId),
   };
   writeFileSync(join(map, 'woning.json'), JSON.stringify(woning, null, 2) + '\n');
   return { navigatie: tekst.navigatie, redactie: { wijzigingen: redactie.length, meldingen: [...tekst.meldingen, ...fotoplan.meldingen] },
@@ -523,4 +528,12 @@ async function zonstudieVoorExport(c: pg.PoolClient, projectId: string, map: str
     .filter((d) => typeof idx.dagen?.[d]?.zonuren_erf_woonhuis_gem === 'number').map((d) => [d, Math.round(idx.dagen[d].zonuren_erf_woonhuis_gem * 100) / 100]));
   return { zonstudie: { map: 'zonstudie', ...(idx.berekend_op ? { berekend_op: String(idx.berekend_op) } : {}),
     onderwerp: objectdelen.length >= 2 ? 'de woningen' : 'de woning', erf_zonuren: uren } };
+}
+
+/** Vaste projectcompositie uit de opslag (alleen de bekende velden); zonder bestand niets. */
+export function vasteCompositie(projectId: string): Record<string, unknown> {
+  const pad = opslagPad(`projecten/${projectId}/ontwerp.json`);
+  if (!existsSync(pad)) return {};
+  const o = JSON.parse(readFileSync(pad, 'utf8'));
+  return Object.fromEntries(['ontwerpsysteem', 'merk', 'navigatie', 'compositie'].filter((k) => o[k] != null).map((k) => [k, o[k]]));
 }

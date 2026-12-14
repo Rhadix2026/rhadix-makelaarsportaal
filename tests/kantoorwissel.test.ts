@@ -134,3 +134,21 @@ test('Markt 27: overzetten naar het juiste kantoor, alles behouden, contact en l
   const hoofdstuk = (await pool.query("SELECT sleutel FROM redactie WHERE project_id = $1 AND soort = 'tekst' AND sleutel <> 'hero' LIMIT 1", [P])).rows[0]?.sleutel ?? 'onbekend';
   assert.equal((await req('beheer', 'PUT', `/api/projecten/${P}/redactie/tekst/${hoofdstuk}`, { intro: 'x' })).statusCode >= 400, true, 'intro niet bij een gewoon hoofdstuk');
 });
+
+test('vaste projectcompositie (ontwerp.json): gaat mee naar woning.json en telt mee in de vingerafdruk; zonder bestand niets', async () => {
+  const { mkdirSync, writeFileSync, rmSync } = await import('node:fs');
+  const { vasteCompositie, vingerafdruk } = await import('../api/src/controle.ts');
+  const pad = opslagPad(`projecten/${P}/ontwerp.json`);
+  assert.deepEqual(vasteCompositie(P), {});
+  const c0 = await pool.connect();
+  try {
+    const voor = await vingerafdruk(c0, P);
+    mkdirSync(join(pad, '..'), { recursive: true });
+    writeFileSync(pad, JSON.stringify({ ontwerpsysteem: '0', merk: 'Huis *Test*', navigatie: { plaats: false }, compositie: [{ blok: 'hero', props: { media: 'x', titel: 'T' } }], anders: 'genegeerd' }));
+    const v = vasteCompositie(P);
+    assert.deepEqual(Object.keys(v).sort(), ['compositie', 'merk', 'navigatie', 'ontwerpsysteem']);
+    assert.notEqual(await vingerafdruk(c0, P), voor, 'vingerafdruk verandert');
+    rmSync(pad);
+    assert.equal(await vingerafdruk(c0, P), voor, 'zonder bestand weer gelijk');
+  } finally { c0.release(); }
+});
