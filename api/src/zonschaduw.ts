@@ -29,7 +29,8 @@ const esc = (t: string) => t.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&
 
 /** Interne plaatshouder als eigen sectie, vóór de afsluiting (contact). Zonder aanvraag: html ongewijzigd. */
 export function metInternePlaatshouder(html: string, a: ZonAanvraag | null): string {
-  if (!a?.gewenst || html.includes(PLAATSHOUDER_MARKERING)) return html;
+  // Met een berekende zonnestudie heeft de site een echte sectie 'Zon & schaduw' (en de pagina zon/): geen plaatshouder.
+  if (!a?.gewenst || html.includes(PLAATSHOUDER_MARKERING) || html.includes('id="zon-en-schaduw"')) return html;
   const datum = new Date(a.op).toLocaleDateString('nl-NL', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Europe/Amsterdam' });
   const sectie = `
 <section id="zon-en-schaduw" class="band" ${PLAATSHOUDER_MARKERING} aria-label="Zon en schaduw (interne plaatshouder)">

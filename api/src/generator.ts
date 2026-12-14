@@ -10,7 +10,7 @@ import { pathToFileURL } from 'node:url';
 import { config } from './config.ts';
 
 /** De commit waarop de studio is getest; een andere commit wordt gemeld, niet geweigerd. */
-export const VERWACHTE_COMMIT = 'ec02050f4c8fcb7306bf2103071fa9c0060c5e01';
+export const VERWACHTE_COMMIT = '8aef658d15ac32f2f324af3c4295c31b7b54474e';
 
 const G = config.generator;
 const importeer = (rel: string) => import(pathToFileURL(join(G, rel)).href);

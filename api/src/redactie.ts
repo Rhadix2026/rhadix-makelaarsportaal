@@ -82,6 +82,7 @@ export function pasTekstenToe(brochureMd: string, plaats: string | null, objectd
     if ('titel' in w) zetVeld(b, 'titel', w.titel ? regel(w.titel) : null);
     if ('nav' in w) zetVeld(b, 'nav', w.nav ? regel(w.nav) : null);
     if ('eyebrow' in w) zetVeld(b, 'eyebrow', w.eyebrow ? regel(w.eyebrow) : null);
+    if ('intro' in w && b.soort === 'hero') zetVeld(b, 'intro', w.intro ? regel(w.intro) : null);
     if ('tekst' in w) b.tekst = veiligeTekst(w.tekst ?? '');
     const nu = basis.find((x) => x.id === b.id);
     if (r.bron && nu && (('tekst' in w && r.bron.tekst !== nu.tekst) || ('titel' in w && r.bron.titel !== veld(nu, 'titel'))))
@@ -219,10 +220,12 @@ export async function zetTekst(c: pg.PoolClient, gebruiker: string, projectId: s
   const b = basis.find((x) => (x.soort === 'hoofdstuk' && x.id === id) || (id === 'hero' && x.soort === 'hero'));
   if (!b && !extra) return { fout: 'Onbekend hoofdstuk', status: 404 };
   const waarde: Rij = {};
-  for (const k of ['titel', 'nav', 'eyebrow'] as const) if (k in w) {
+  // 'intro': de openingstekst onder de titel, alleen bij de hero.
+  if ('intro' in w && id !== 'hero') return { fout: 'Een openingstekst kan alleen bij de opening (hero)' };
+  for (const k of ['titel', 'nav', 'eyebrow', 'intro'] as const) if (k in w) {
     if (w[k] != null && typeof w[k] !== 'string') return { fout: `Ongeldige ${k}` };
     const v = w[k] == null ? null : regel(w[k]);
-    if (v && v.length > (k === 'nav' ? MAX.nav : MAX.titel)) return { fout: `${k} is te lang` };
+    if (v && v.length > (k === 'nav' ? MAX.nav : k === 'intro' ? 400 : MAX.titel)) return { fout: `${k} is te lang` };
     waarde[k] = v;
   }
   if ('tekst' in w) {
@@ -232,7 +235,7 @@ export async function zetTekst(c: pg.PoolClient, gebruiker: string, projectId: s
   if (!Object.keys(waarde).length) return { fout: 'Niets te wijzigen' };
   if (extra) { await bewaar(c, gebruiker, projectId, 'onderdeel', id, { ...extra.waarde, ...waarde }, null); return { ok: true }; }
   const vorige = (await c.query("SELECT waarde FROM redactie WHERE project_id = $1 AND soort = 'tekst' AND sleutel = $2", [projectId, id])).rows[0]?.waarde ?? {};
-  await bewaar(c, gebruiker, projectId, 'tekst', id, { ...vorige, ...waarde }, { titel: veld(b!, 'titel'), nav: veld(b!, 'nav'), eyebrow: veld(b!, 'eyebrow'), tekst: b!.tekst });
+  await bewaar(c, gebruiker, projectId, 'tekst', id, { ...vorige, ...waarde }, { titel: veld(b!, 'titel'), nav: veld(b!, 'nav'), eyebrow: veld(b!, 'eyebrow'), ...(id === 'hero' ? { intro: veld(b!, 'intro') } : {}), tekst: b!.tekst });
   return { ok: true };
 }
 

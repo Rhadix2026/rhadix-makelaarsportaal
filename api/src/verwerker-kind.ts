@@ -117,7 +117,7 @@ async function concept(k: Concept) {
   meld({ soort: 'concept', stap: 'woningmap', status: 'start' });
   rmSync(k.woning, { recursive: true, force: true });
   mkdirSync(join(k.woning, 'media', 'foto'), { recursive: true });
-  for (const x of kopie as { van: string; naar: string }[]) { mkdirSync(dirname(join(k.woning, x.naar)), { recursive: true }); cpSync(join(k.aanlevering, x.van), join(k.woning, x.naar)); }
+  for (const x of kopie as { van: string; naar: string }[]) { mkdirSync(dirname(join(k.woning, x.naar)), { recursive: true }); cpSync(join(k.aanlevering, x.van), join(k.woning, x.naar), { recursive: true }); }
   writeFileSync(join(k.woning, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n');
   const schema = valideerManifest(manifest);
   if (schema.length) throw new Error(`manifest ongeldig: ${schema.join('; ')}`);

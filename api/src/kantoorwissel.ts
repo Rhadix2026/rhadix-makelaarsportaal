@@ -93,7 +93,9 @@ export async function zetOver(c: pg.PoolClient, gebruiker: string, projectId: st
  * Vormgeving vastzetten (huisstijl van het nieuwste geaccepteerde concept) of weer laten volgen door het kantoor.
  * Nodig als het kantoor zelf een nieuwe huisstijl krijgt terwijl een goedgekeurde site ongewijzigd moet blijven.
  */
-export async function zetVormgeving(c: pg.PoolClient, gebruiker: string, projectId: string, b: { vast?: unknown; motivering?: unknown }) {
+export async function zetVormgeving(c: pg.PoolClient, gebruiker: string, projectId: string, b: { vast?: unknown; motivering?: unknown; opbouw?: unknown }) {
+  // Opbouw van de website (generator: stijlprofiel.opbouw): 'verhalend' (landgoedsite) of 'standaard'. Los van het vastzetten.
+  if ('opbouw' in b && !('vast' in b)) return zetOpbouw(c, gebruiker, projectId, b.opbouw, b.motivering);
   if (typeof b.vast !== 'boolean') return { fout: "Geef aan of de vormgeving vast moet staan (vast: true/false)" };
   const motivering = typeof b.motivering === 'string' ? b.motivering.trim() : '';
   if (motivering.length < 3) return { fout: 'Geef een korte reden' };
@@ -101,14 +103,32 @@ export async function zetVormgeving(c: pg.PoolClient, gebruiker: string, project
   if (!p) return { fout: 'Woningproject niet gevonden', status: 404 };
   if (!!p.vormgeving?.vast === b.vast) return { fout: b.vast ? 'De vormgeving staat al vast' : 'De vormgeving volgt het kantoor al', status: 409 };
   let vg = null;
+  const opbouw = p.vormgeving?.opbouw;
   if (b.vast) {
     const k = (await c.query('SELECT * FROM kantoor WHERE id = $1', [p.kantoor_id])).rows[0];
     const h = await goedgekeurdeHuisstijl(c, projectId, p.slug, k, p.profiel);
     vg = { vast: true, huisstijl: h.huisstijl, bron: h.bron, op: new Date().toISOString(), door: gebruiker };
   }
-  await c.query('UPDATE project SET vormgeving = $2 WHERE id = $1', [projectId, vg ? JSON.stringify(vg) : null]);
+  // Een gekozen opbouw blijft staan, ook als de huisstijl weer het kantoor volgt.
+  const opgeslagen = opbouw ? { ...(vg ?? {}), opbouw } : vg;
+  await c.query('UPDATE project SET vormgeving = $2 WHERE id = $1', [projectId, opgeslagen ? JSON.stringify(opgeslagen) : null]);
   await legVast(c, { project: projectId, door: gebruiker, onderwerp: 'vormgeving', handeling: vg ? 'vastgezet' : 'volgt het kantoor',
     waarde: vg ? { bron: vg.bron, huisstijl: vg.huisstijl ? 'eigen huisstijl' : 'kleuren van het presentatieprofiel' } : null, motivering });
   await audit(c, { gebruiker, actie: vg ? 'vormgeving_vastgezet' : 'vormgeving_volgt_kantoor', tabel: 'project', id: projectId, oud: p.vormgeving, nieuw: vg });
+  return { vormgeving: vg };
+}
+
+/** Opbouw van de website: 'verhalend' (zoals een landgoedsite: volledige navigatie, bovenlabels, sfeerbeelden) of 'standaard'. */
+async function zetOpbouw(c: pg.PoolClient, gebruiker: string, projectId: string, opbouw: unknown, mot: unknown) {
+  if (opbouw !== 'verhalend' && opbouw !== 'standaard') return { fout: "Opbouw: 'verhalend' of 'standaard'" };
+  const motivering = typeof mot === 'string' ? mot.trim() : '';
+  if (motivering.length < 3) return { fout: 'Geef een korte reden' };
+  const p = (await c.query('SELECT vormgeving FROM project WHERE id = $1', [projectId])).rows[0];
+  if (!p) return { fout: 'Woningproject niet gevonden', status: 404 };
+  const { opbouw: _oud, ...rest } = p.vormgeving ?? {}; void _oud;
+  const vg = opbouw === 'standaard' ? (Object.keys(rest).length ? rest : null) : { ...rest, opbouw };
+  await c.query('UPDATE project SET vormgeving = $2 WHERE id = $1', [projectId, vg ? JSON.stringify(vg) : null]);
+  await legVast(c, { project: projectId, door: gebruiker, onderwerp: 'vormgeving', handeling: `opbouw ${opbouw}`, waarde: { opbouw }, motivering });
+  await audit(c, { gebruiker, actie: 'vormgeving_opbouw', tabel: 'project', id: projectId, oud: p.vormgeving, nieuw: vg });
   return { vormgeving: vg };
 }

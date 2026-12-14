@@ -118,4 +118,19 @@ test('Markt 27: overzetten naar het juiste kantoor, alles behouden, contact en l
   const vg = await req('beheer', 'PUT', `/api/projecten/${P}/vormgeving`, { vast: true, motivering: 'goedgekeurde vormgeving' });
   assert.equal(vg.statusCode, 200); assert.match(vg.json().vormgeving.bron, /goedgekeurd concept v1/);
   assert.deepEqual((await pool.query("SELECT handeling FROM besluit WHERE project_id = $1 AND onderwerp = 'vormgeving' ORDER BY op, id", [P])).rows.map((r) => r.handeling), ['volgt het kantoor', 'vastgezet']);
+
+  // Opbouw (MP-001): 'verhalend' naast de vastgezette huisstijl; blijft staan bij vrijgeven; terug naar 'standaard'.
+  assert.equal((await req('beheer', 'PUT', `/api/projecten/${P}/vormgeving`, { opbouw: 'anders', motivering: 'x' })).statusCode, 400);
+  assert.equal((await req('beheer', 'PUT', `/api/projecten/${P}/vormgeving`, { opbouw: 'verhalend', motivering: 'feedback makelaar' })).statusCode, 200);
+  const na = (await pool.query('SELECT vormgeving FROM project WHERE id = $1', [P])).rows[0].vormgeving;
+  assert.equal(na.opbouw, 'verhalend'); assert.equal(na.vast, true, 'huisstijl blijft vast');
+  assert.equal((await req('beheer', 'PUT', `/api/projecten/${P}/vormgeving`, { vast: false, motivering: 'huisstijl kantoor' })).statusCode, 200);
+  assert.deepEqual((await pool.query('SELECT vormgeving FROM project WHERE id = $1', [P])).rows[0].vormgeving, { opbouw: 'verhalend' }, 'opbouw blijft staan');
+  assert.equal((await req('beheer', 'PUT', `/api/projecten/${P}/vormgeving`, { opbouw: 'standaard', motivering: 'terug' })).statusCode, 200);
+  assert.equal((await pool.query('SELECT vormgeving FROM project WHERE id = $1', [P])).rows[0].vormgeving, null);
+
+  // Openingstekst (intro) alleen bij de hero, via de redactie.
+  assert.equal((await req('beheer', 'PUT', `/api/projecten/${P}/redactie/tekst/hero`, { intro: 'Een korte openingstekst uit de brochure.' })).statusCode, 200);
+  const hoofdstuk = (await pool.query("SELECT sleutel FROM redactie WHERE project_id = $1 AND soort = 'tekst' AND sleutel <> 'hero' LIMIT 1", [P])).rows[0]?.sleutel ?? 'onbekend';
+  assert.equal((await req('beheer', 'PUT', `/api/projecten/${P}/redactie/tekst/${hoofdstuk}`, { intro: 'x' })).statusCode >= 400, true, 'intro niet bij een gewoon hoofdstuk');
 });

@@ -9,7 +9,7 @@
 //   controleerTaal(tekstenMetHerkomst())     taal en herkomst van de teksten
 // Vrijgave = gereed voor een eerste concept; nooit publicatie. Er wordt niets gegenereerd.
 import { createHash } from 'node:crypto';
-import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { extname, join } from 'node:path';
 import type pg from 'pg';
 import { audit } from './db.ts';
@@ -20,6 +20,7 @@ import { opslagPad } from './opslag.ts';
 import { deelControleIn } from './indeling.ts';
 import { publiekeNaam, tijdelijkAdres } from './publiek.ts';
 import { fotoBasis, leesRedactie, pasFotosToe, pasTekstenToe } from './redactie.ts';
+import { aanvraagBijConcept } from './zonschaduw.ts';
 import { HERO_MINIMUM, kiesbaarAlsOpeningsbeeld, nietBlokkerendVoorIntern, PLAATSHOUDER_ADRES, PLAATSHOUDER_PLAATS } from './fasen.ts';
 
 type Rij = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -44,7 +45,10 @@ export async function vingerafdruk(c: pg.PoolClient, projectId: string) {
   const r = (await c.query('SELECT soort, sleutel, waarde FROM redactie WHERE project_id = $1 ORDER BY soort, sleutel', [projectId])).rows;
   // Vastgezette vormgeving alleen als die er is: bestaande vingerafdrukken blijven gelijk.
   const vg = (await c.query('SELECT vormgeving FROM project WHERE id = $1', [projectId])).rows[0]?.vormgeving ?? null;
-  return createHash('sha256').update(JSON.stringify({ p, g, b, k, imp: imp?.id ?? null, ...(r.length ? { r } : {}), ...(vg ? { vg } : {}) })).digest('hex');
+  // Een berekende zonnestudie telt alleen mee als die er is (bestaande vingerafdrukken blijven gelijk).
+  const zsPad = opslagPad(`projecten/${projectId}/zonstudie/index.json`);
+  const zs = existsSync(zsPad) ? createHash('sha256').update(readFileSync(zsPad)).digest('hex') : null;
+  return createHash('sha256').update(JSON.stringify({ p, g, b, k, imp: imp?.id ?? null, ...(r.length ? { r } : {}), ...(vg ? { vg } : {}), ...(zs ? { zs } : {}) })).digest('hex');
 }
 
 const csvRij = (...w: (string | undefined | null)[]) => w.map((x) => (x ?? '').replace(/[;\n]/g, ' ')).join(';');
@@ -140,6 +144,11 @@ export async function exporteer(c: pg.PoolClient, projectId: string, map: string
     feiten,
     herkomst: { soort: 'brochure', bestand: imp.rapport.bron, sha256: imp.rapport.sha256, leidend: true },
     rechten: p.rechten?.bevestigd ? { bevestigd: true, toelichting: p.rechten.toelichting } : { bevestigd: false },
+    // Opbouw van de website (gekozen in de studio, project.vormgeving.opbouw), bv. 'verhalend' zoals een landgoedsite.
+    ...(p.vormgeving?.opbouw ? { opbouw: p.vormgeving.opbouw } : {}),
+    // Zon & schaduw: alleen als de visualisatie is aangevraagd én er een berekende studie in de opslag staat
+    // (projecten/<id>/zonstudie/index.json). Zonder berekening niets: de preview toont dan de interne plaatshouder.
+    ...(await zonstudieVoorExport(c, projectId, map, imp.rapport.objectdelen ?? [])),
   };
   writeFileSync(join(map, 'woning.json'), JSON.stringify(woning, null, 2) + '\n');
   return { navigatie: tekst.navigatie, redactie: { wijzigingen: redactie.length, meldingen: [...tekst.meldingen, ...fotoplan.meldingen] },
@@ -500,4 +509,18 @@ export async function snelleBeoordeling(c: pg.PoolClient, gebruiker: string, pro
     gedaan.push('vrijgegeven voor conceptgeneratie'); na = (await beoordeling(c, projectId))!;
   }
   return { beoordeling: na, gedaan, open: na.checklist.filter((x) => x.verplicht && !x.ok) };
+}
+
+/** Berekende zonnestudie (zie ~/Developer/zonnestudie-poc) naar de aanleveringsmap, als die is aangevraagd en bestaat. */
+async function zonstudieVoorExport(c: pg.PoolClient, projectId: string, map: string, objectdelen: unknown[]) {
+  const bron = opslagPad(`projecten/${projectId}/zonstudie`);
+  if (!existsSync(join(bron, 'index.json'))) return {};
+  const a = await aanvraagBijConcept(c, projectId, new Date());
+  if (!a?.gewenst) return {};
+  cpSync(bron, join(map, 'zonstudie'), { recursive: true });
+  const idx = JSON.parse(readFileSync(join(bron, 'index.json'), 'utf8'));
+  const uren = Object.fromEntries(['lente', 'zomer', 'herfst', 'winter']
+    .filter((d) => typeof idx.dagen?.[d]?.zonuren_erf_woonhuis_gem === 'number').map((d) => [d, Math.round(idx.dagen[d].zonuren_erf_woonhuis_gem * 100) / 100]));
+  return { zonstudie: { map: 'zonstudie', ...(idx.berekend_op ? { berekend_op: String(idx.berekend_op) } : {}),
+    onderwerp: objectdelen.length >= 2 ? 'de woningen' : 'de woning', erf_zonuren: uren } };
 }
