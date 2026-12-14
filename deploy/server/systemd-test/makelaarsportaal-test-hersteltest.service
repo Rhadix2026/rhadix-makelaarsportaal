@@ -1,0 +1,13 @@
+[Unit]
+Description=Makelaarsportaal TEST: wekelijkse hersteltest van de laatste back-up
+After=docker.service network-online.target makelaarsportaal-test-back-up.service
+
+[Service]
+Type=oneshot
+Environment=MP_OMG=/srv/makelaarsportaal-test
+Environment=MP_PROJECT=makelaarsportaal-test
+Environment=MP_WEBSITES=/srv/makelaarsportaal-test-websites
+Environment=MP_BACKUP_WERK=/srv/back-up/test
+Environment=MP_LOG=/var/log/makelaarsportaal/test
+ExecStart=/usr/local/sbin/hersteltest.sh
+Nice=10

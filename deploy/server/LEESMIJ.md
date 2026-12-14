@@ -4,9 +4,15 @@ Draaiboek voor de eigen server van Rhadix Makelaarsportaal, Ubuntu 24.04 LTS. In
 een Hetzner **CPX32** (x86, 4 vCPU, 8 GB, 160 GB) voor de demo en de pilot (één kantoor, ±20
 woningen). De scripts werken ook op arm64 (CAX).
 
-- **Op 8 GB draait één omgeving: test** (`makelaarsportaal-test.rhadix.nl`). De grenzen staan in de
-  `.env` (zie `deploy/env.voorbeeld`). Back-up, hersteltest en meting wijzen via de drop-in
-  `systemd-alleen-test/omgeving.conf` naar test.
+- **Twee gescheiden omgevingen** (sinds 14-12-2026):
+  - **productie:** `makelaarsportaal.rhadix.nl`, poort 8580. Beheert de live woningwebsites in
+    `/srv/makelaarsportaal-websites`.
+  - **test:** `makelaarsportaal-test.rhadix.nl`, poort 8581. Heeft een eigen websitemap
+    (`/srv/makelaarsportaal-test-websites`) en geen toegang tot de gegevens of websites van productie.
+  - Elke omgeving heeft een eigen database, opslag, `.env`, back-up (restic-host = compose-project) en hersteltest.
+  - De standaard-units (`systemd/`) zijn voor productie. Test heeft eigen units (`systemd-test/`).
+  - Geheugen per omgeving begrensd (zie `deploy/env.voorbeeld`) en gemeten.
+  - Studio toont in test (en lokaal) een oranje omgevingsband; productie heeft geen band.
 - **Opschalen** binnen de CPX-familie (bijvoorbeeld CPX42: 8 vCPU, 16 GB): in de Hetzner-console
   "Rescale", met de schijf ongewijzigd, zodat terugschalen mogelijk blijft. Daarna de grenzen in de `.env`
   verhogen en `up -d`.
@@ -102,7 +108,9 @@ ssh -t portaal@<ip> 'cd /srv/makelaarsportaal-test && docker compose -p makelaar
 ## 4. Back-up, hersteltest en meting aanzetten
 
 ```bash
+cp systemd/* systemd-test/* /etc/systemd/system/ && systemctl daemon-reload
 systemctl enable --now makelaarsportaal-meting.timer makelaarsportaal-back-up.timer makelaarsportaal-hersteltest.timer
+systemctl enable --now makelaarsportaal-test-back-up.timer makelaarsportaal-test-hersteltest.timer makelaarsportaal-test-meting-fijn.service
 # Meteen één keer handmatig, om te controleren:
 /usr/local/sbin/back-up.sh && /usr/local/sbin/hersteltest.sh
 ```
@@ -134,8 +142,9 @@ gezondheidscontrole na 90 s niet groen, dan gaat de vorige tag automatisch terug
   100 MB komt er niet doorheen (de app staat 150 MB toe).
 - De beeldclassificatie gebruikt de CPU: gemeten in een arm64-container ±3 s per foto bij 6 kernen
   (Markt 27, 34 foto's: 106 s). Op de CPX32 meten in fase 5.
-- Op 8 GB is er geen ruimte voor productie en test tegelijk. Productie komt er pas na opschaling,
-  of test gaat dan uit.
+- Op 8 GB draaien productie en test naast elkaar met begrensd geheugen. Twee zware verwerkingen
+  tegelijk (in beide omgevingen) kunnen in swap lopen: meten met `fijn.csv` (productie) en
+  `test/fijn.csv`, en pas opschalen als dat aantoonbaar knelt.
 
 ## 7. Inloggen: centrale Rhadix-login en noodtoegang
 

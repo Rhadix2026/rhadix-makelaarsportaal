@@ -1,0 +1,9 @@
+[Unit]
+Description=Makelaarsportaal TEST: hersteltest elke zondag om 05:30 (een uur na productie)
+
+[Timer]
+OnCalendar=Sun *-*-* 05:30:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

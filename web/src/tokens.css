@@ -527,3 +527,11 @@ code, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-
 .punt-gemarkeerd { box-shadow: 0 0 0 3px var(--accent); }
 /* Verborgen schermlezerteksten (absoluut gepositioneerd) blijven binnen de scrollende tabel, niet daarbuiten. */
 .lijst-kaart { position: relative; }
+
+/* Omgevingsband (test en lokaal); productie toont geen band. Vaste kleur, los van kantoorthema's. */
+.omgevingsband {
+  position: sticky; top: 0; z-index: 1000;
+  background: #B45309; color: #fff;
+  font: 600 13px/1.4 system-ui, sans-serif; letter-spacing: .02em;
+  text-align: center; padding: 6px 16px;
+}

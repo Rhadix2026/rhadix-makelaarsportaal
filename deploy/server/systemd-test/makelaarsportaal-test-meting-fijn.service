@@ -1,0 +1,17 @@
+[Unit]
+Description=Makelaarsportaal TEST: fijne meting tijdens verwerkingen (elke 2 s)
+After=docker.service
+Wants=docker.service
+
+[Service]
+Type=simple
+Environment=MP_PROJECT=makelaarsportaal-test
+Environment=MP_FIJN_UIT=/var/log/makelaarsportaal/test/fijn.csv
+ExecStartPre=/usr/bin/install -d /var/log/makelaarsportaal/test
+ExecStart=/usr/local/sbin/meting-fijn.sh
+Restart=always
+RestartSec=10
+Nice=10
+
+[Install]
+WantedBy=multi-user.target

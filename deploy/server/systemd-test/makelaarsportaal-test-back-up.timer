@@ -1,0 +1,10 @@
+[Unit]
+Description=Makelaarsportaal TEST: back-up elke nacht om 03:30 (een uur na productie)
+
+[Timer]
+OnCalendar=*-*-* 03:30:00
+RandomizedDelaySec=10m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

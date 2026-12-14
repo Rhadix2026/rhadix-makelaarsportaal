@@ -64,8 +64,22 @@ function Scherm({ hash, ik }: { hash: string; ik: Ik }) {
   return <Dashboard ik={ik} />;
 }
 
+/** Omgevingsband: test en lokaal zijn altijd herkenbaar; productie toont geen band. */
+const OMGEVINGSNAAM: Record<string, string> = { test: 'Testomgeving', lokaal: 'Lokale ontwikkelomgeving' };
+function OmgevingsBand({ omgeving }: { omgeving: string | null }) {
+  useEffect(() => {
+    const naam = omgeving && omgeving !== 'productie' ? OMGEVINGSNAAM[omgeving] ?? omgeving : null;
+    const basis = document.title.replace(/^\[[^\]]*\] /, '');
+    document.title = naam ? `[${naam}] ${basis}` : basis;
+  }, [omgeving]);
+  if (!omgeving || omgeving === 'productie') return null;
+  return <div className="omgevingsband" role="note">{OMGEVINGSNAAM[omgeving] ?? omgeving}: geen live websites en geen echte publicaties</div>;
+}
+
 function App() {
   const [ik, setIk] = useState<Ik | null | undefined>(undefined);
+  const [omgeving, setOmgeving] = useState<string | null>(null);
+  useEffect(() => { api<{ omgeving?: string }>('/api/inlogopties').then((o) => setOmgeving(o.omgeving ?? null), () => {}); }, []);
   const hash = useHash();
 
   useEffect(() => { api<Ik>('/api/ik').then(setIk, () => setIk(null)); }, []);
@@ -92,12 +106,13 @@ function App() {
     if (h?.accent) s.setProperty('--accent', h.accent); else s.removeProperty('--accent');
   }, [ik]);
 
-  if (ik === undefined) return null;
-  if (ik === null) return <Inloggen ingelogd={setIk} />;
+  if (ik === undefined) return <OmgevingsBand omgeving={omgeving} />;
+  if (ik === null) return <><OmgevingsBand omgeving={omgeving} /><Inloggen ingelogd={setIk} /></>;
 
   const actief = (pad: string) => (hash.startsWith(pad) ? 'page' : undefined);
   return (
     <>
+      <OmgevingsBand omgeving={omgeving} />
       <Navigatie
         woordmerk={ik.huisstijl?.woordmerk} logo={ik.huisstijl?.logo} thema={ik.thema}
         links={<>

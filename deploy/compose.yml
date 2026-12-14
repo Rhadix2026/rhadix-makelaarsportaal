@@ -22,7 +22,7 @@ x-app: &app
     - ${MP_DATA:?MP_DATA ontbreekt}/opslag:/srv/opslag
     - ${MP_MODELLEN:?MP_MODELLEN ontbreekt}/hf:/opt/generator/.cache/ai/hf:ro
     # Gepubliceerde woningwebsites (los van de opslag); de host-nginx toont <map>/<slug>/actief.
-    - ${MP_WEBSITES:-/srv/makelaarsportaal-websites}:/srv/websites
+    - ${MP_WEBSITES:?MP_WEBSITES ontbreekt (eigen websitemap per omgeving)}:/srv/websites
   environment: &app-env
     STUDIO_DB_URL: postgres://studio:${MP_DB_WACHTWOORD:?MP_DB_WACHTWOORD ontbreekt}@db:5432/studio
     STUDIO_OMGEVING: ${MP_OMGEVING:-productie}

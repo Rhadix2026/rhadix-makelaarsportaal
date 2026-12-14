@@ -178,7 +178,9 @@ export function bouwApp() {
     return { rhadix: ssoActief() ? config.sso.platform : null,
       inloggen: ssoActief() ? `${config.sso.platform}/?app=${encodeURIComponent(config.sso.app)}${merk ? `&merk=${merk}` : ''}` : null,
       // Merkvariant van de ingang (alleen een bekend thema, zie api/src/themas.ts).
-      merk, lokaal: lokaleLoginToegestaan(req), melding };
+      merk, lokaal: lokaleLoginToegestaan(req), melding,
+      // Zichtbaar onderscheid in de interface: alles behalve productie krijgt een omgevingsband.
+      omgeving: config.omgeving };
   });
 
   app.post<{ Body: { email?: string; wachtwoord?: string } }>('/api/inloggen', async (req, reply) => {

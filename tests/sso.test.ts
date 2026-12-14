@@ -205,8 +205,18 @@ test('noodtoegang (STUDIO_LOKALE_LOGIN=tunnel): eigen login alleen via 127.0.0.1
     assert.equal((await app.inject({ method: 'GET', url: '/api/ik', headers: { cookie, host: 'makelaarsportaal-test.rhadix.nl' } })).statusCode, 401);
     assert.equal((await app.inject({ method: 'GET', url: '/api/ik', headers: { cookie, host: '127.0.0.1:8581' } })).statusCode, 200);
     const opties = (await app.inject({ method: 'GET', url: '/api/inlogopties', headers: { host: 'makelaarsportaal-test.rhadix.nl' } })).json();
-    assert.deepEqual(opties, { rhadix: 'https://platform.rhadix.invalid', inloggen: 'https://platform.rhadix.invalid/?app=rhadix-makelaarsportaal', merk: null, lokaal: false, melding: null });
+    assert.deepEqual(opties, { rhadix: 'https://platform.rhadix.invalid', inloggen: 'https://platform.rhadix.invalid/?app=rhadix-makelaarsportaal', merk: null, lokaal: false, melding: null, omgeving: config.omgeving });
   } finally { config.lokaleLogin = vorig; }
+});
+
+test('omgevingsband: inlogopties noemen de omgeving (test en lokaal krijgen een band, productie niet)', async () => {
+  const vorig = config.omgeving;
+  try {
+    for (const o of ['productie', 'test']) {
+      config.omgeving = o;
+      assert.equal((await app.inject({ method: 'GET', url: '/api/inlogopties' })).json().omgeving, o);
+    }
+  } finally { config.omgeving = vorig; }
 });
 
 test('kantoorthema (stap 2): alleen voor het gekoppelde kantoor, nooit voor platformbeheer; merk in in- en uitloglink', async () => {
