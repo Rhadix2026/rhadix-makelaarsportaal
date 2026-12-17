@@ -38,9 +38,9 @@ const PROD = join(homedir(), 'Developer', 'makelaarsplatform-productie');
 const git = (dir: string, ...a: string[]) => execFileSync('git', ['-C', dir, ...a], { encoding: 'utf8' }).trim();
 
 test('generator (ontwikkelrepo) en productie-instantie: vaste commit, schone werkmap', () => {
-  assert.equal(git(GEN, 'rev-parse', 'HEAD'), '4e5292566b99fd9a1a556fc14aa4c6b55d72121c');
+  assert.equal(git(GEN, 'rev-parse', 'HEAD'), '88d240f5a889c7146c53147bd520541c44e464bd');
   assert.equal(git(GEN, 'status', '--porcelain'), '');
-  assert.equal(git(PROD, 'rev-parse', 'HEAD'), '4e5292566b99fd9a1a556fc14aa4c6b55d72121c');
+  assert.equal(git(PROD, 'rev-parse', 'HEAD'), '88d240f5a889c7146c53147bd520541c44e464bd');
   assert.equal(git(PROD, 'status', '--porcelain'), '');
 });
 

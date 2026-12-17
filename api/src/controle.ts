@@ -9,7 +9,7 @@
 //   controleerTaal(tekstenMetHerkomst())     taal en herkomst van de teksten
 // Vrijgave = gereed voor een eerste concept; nooit publicatie. Er wordt niets gegenereerd.
 import { createHash } from 'node:crypto';
-import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { extname, join } from 'node:path';
 import type pg from 'pg';
 import { audit } from './db.ts';
@@ -92,7 +92,7 @@ export async function exporteer(c: pg.PoolClient, projectId: string, map: string
   fotoplan.reeks.forEach(({ b, hoofdstuk }, i) => {
     const naam = `${String(i + 1).padStart(2, '0')}-${b.herkomst === 'upload' ? 'los' : `p${String(b.pagina).padStart(2, '0')}`}${extname(b.opslag).toLowerCase()}`;
     mkdirSync(join(map, 'fotos', hoofdstuk), { recursive: true });
-    copyFileSync(opslagPad(b.opslag), join(map, 'fotos', hoofdstuk, naam));
+    kopieerOpenbaar(opslagPad(b.opslag), join(map, 'fotos', hoofdstuk, naam));
     const alt = (b.herkomst === 'brochure' && importCsv.get(b.originele_naam)?.alt) || `Foto ${i + 1} bij '${titel(hoofdstuk)}', ${adres || naam}`;
     rijen.push(csvRij(`fotos/${hoofdstuk}/${naam}`, alt, '', p.openingsbeeld_id === b.id ? 'ja' : '', '', ''));
     bestanden.push({ pad: `fotos/${hoofdstuk}/${naam}`, id: b.id });
@@ -101,7 +101,7 @@ export async function exporteer(c: pg.PoolClient, projectId: string, map: string
   if (plattegronden.length) mkdirSync(join(map, 'plattegronden'), { recursive: true });
   for (const b of plattegronden) {
     const naam = b.originele_naam.replace(/^plattegronden\//, '');
-    copyFileSync(opslagPad(b.opslag), join(map, 'plattegronden', naam));
+    kopieerOpenbaar(opslagPad(b.opslag), join(map, 'plattegronden', naam));
     const r = importCsv.get(b.originele_naam);
     rijen.push(csvRij(`plattegronden/${naam}`, r?.alt ?? `Plattegrond van ${naam}`, r?.bijschrift ?? '', '', '', ''));
   }
@@ -113,7 +113,7 @@ export async function exporteer(c: pg.PoolClient, projectId: string, map: string
   let logo: string | null = null;
   const logoBestand = k.logo_id ? (await c.query('SELECT opslag FROM bestand WHERE id = $1', [k.logo_id])).rows[0]
     : o.brochure_logo ? { opslag: pad.get(o.brochure_logo.id)!.opslag } : null;
-  if (logoBestand) { logo = `logo${extname(logoBestand.opslag).toLowerCase()}`; copyFileSync(opslagPad(logoBestand.opslag), join(map, logo)); }
+  if (logoBestand) { logo = `logo${extname(logoBestand.opslag).toLowerCase()}`; kopieerOpenbaar(opslagPad(logoBestand.opslag), join(map, logo)); }
 
   // Huisstijl: de vastgezette vormgeving van het project (bij overzetten naar een ander kantoor), anders die van het kantoor.
   const huisstijl = p.vormgeving?.vast ? (p.vormgeving.huisstijl ?? null) : await kantoorHuisstijl(k, p.profiel);
@@ -536,4 +536,14 @@ export function vasteCompositie(projectId: string): Record<string, unknown> {
   if (!existsSync(pad)) return {};
   const o = JSON.parse(readFileSync(pad, 'utf8'));
   return Object.fromEntries(['ontwerpsysteem', 'merk', 'navigatie', 'compositie'].filter((k) => o[k] != null).map((k) => [k, o[k]]));
+}
+
+/**
+ * Kopie uit de afgeschermde opslag (0600) naar de aanleveringsmap voor de generator, met openbare rechten (VP 13):
+ * copyFileSync neemt de rechten van de bron over, en een ongewijzigd gekopieerd bestand (bv. een SVG-logo) kwam zo
+ * met 0600 in de website terecht.
+ */
+function kopieerOpenbaar(van: string, naar: string) {
+  copyFileSync(van, naar);
+  chmodSync(naar, 0o644);
 }

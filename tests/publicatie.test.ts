@@ -4,7 +4,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, mkdtempSync, mkdirSync, readFileSync, readlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, readlinkSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { bouwApp } from '../api/src/server.ts';
@@ -12,7 +12,7 @@ import { migreer, pool } from '../api/src/db.ts';
 import { wekVerwerker } from '../api/src/aanlevering.ts';
 import { config } from '../api/src/config.ts';
 import { opslagPad } from '../api/src/opslag.ts';
-import { normaliseerHtml, omschrijvingUitTekst, vergelijkSites } from '../api/src/sitevergelijking.ts';
+import { alleBestanden, normaliseerHtml, omschrijvingUitTekst, vergelijkSites } from '../api/src/sitevergelijking.ts';
 import { login, maakGebruiker, maakKantoorDirect } from './hulp.ts';
 
 // ── Zonder generator ─────────────────────────────────────────────────────
@@ -65,6 +65,9 @@ const overzicht = async () => (await req('beheer', 'GET', `/api/projecten/${P}/p
 const sha = (p: string) => createHash('sha256').update(readFileSync(p)).digest('hex');
 
 test('Markt 27: publicatieversie gelijk aan de preview, publiceren, openbaar maken, terugzetten', { skip: !existsSync(BROCHURE) && 'brochure niet lokaal', timeout: 900_000 }, async () => {
+  // VP 13: een SVG-logo van het kantoor (in de opslag 0600) moet leesbaar in de website terechtkomen.
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="60" viewBox="0 0 120 60"><rect width="120" height="60" fill="#0B233A"/></svg>';
+  assert.equal((await app.inject({ method: 'POST', url: `/api/kantoren/${A}/logo`, headers: { cookie: c.beheer, 'content-type': 'image/svg+xml' }, payload: svg })).statusCode, 200);
   P = (await req('beheer', 'POST', '/api/projecten', { kantoor_id: A, naam: 'Markt 27' })).json().id;
   await app.inject({ method: 'POST', url: `/api/projecten/${P}/bestanden?soort=brochure`, headers: { cookie: c.beheer, 'content-type': 'application/pdf' }, payload: readFileSync(BROCHURE) });
   await req('beheer', 'POST', `/api/projecten/${P}/verwerkingen`, { soort: 'brochure-import' });
@@ -157,7 +160,16 @@ test('Markt 27: publicatieversie gelijk aan de preview, publiceren, openbaar mak
   await wekVerwerker();
   const p3 = (await overzicht()).versies[0];
   assert.equal(p3.publiceerbaar, true); assert.equal(p3.omschrijving, 'Ruim appartement aan de Markt in Wolvega, dichtbij winkels en voorzieningen.');
+  // VP 21: tijdens een herziening van een openbare site mag de status verschuiven; na het activeren weer 'live'.
+  await pool.query("UPDATE project SET status = 'publicatiecontrole' WHERE id = $1", [P]);
   assert.equal((await req('beheer', 'PUT', `/api/projecten/${P}/website/actief`, { publicatie_id: p3.id, bevestigd: true })).statusCode, 200);
+  assert.equal((await pool.query('SELECT status FROM project WHERE id = $1', [P])).rows[0].status, 'live', 'na activeren op een openbare website: live');
+  // VP 13: alles in de websitemap is leesbaar voor de webserver (andere gebruiker), ook het logo.
+  for (const v of readdirSync(join(config.websites, slug, 'versies'))) {
+    const onleesbaar = alleBestanden(join(config.websites, slug, 'versies', v)).filter((f) => (statSync(join(config.websites, slug, 'versies', v, f)).mode & 0o004) === 0);
+    assert.deepEqual(onleesbaar, [], `versie ${v}: alles leesbaar`);
+  }
+  assert.ok(readdirSync(join(config.websites, slug, 'versies', 'p3', 'img')).some((f) => f.startsWith('makelaar-logo')), 'het logo staat in de website');
   assert.equal((await req('beheer', 'PUT', `/api/projecten/${P}/website/actief`, { publicatie_id: p2.id, bevestigd: true })).statusCode, 200);
   assert.equal(readlinkSync(link), 'versies/p2');
   const log = (await pool.query("SELECT handeling FROM besluit WHERE project_id = $1 AND onderwerp = 'website' ORDER BY op, id", [P])).rows.map((r) => r.handeling);

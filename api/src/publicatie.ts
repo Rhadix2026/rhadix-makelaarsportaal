@@ -185,6 +185,10 @@ export async function activeer(c: pg.PoolClient, gebruiker: string, projectId: s
   await legVast(c, { project: projectId, door: gebruiker, onderwerp: 'website', handeling: `p${pub.versie} ${handeling}`,
     waarde: { versie: pub.versie, vorige: w?.actief_versie ?? null, domein: pub.domein, openbaar: !!w?.openbaar }, motivering });
   await audit(c, { gebruiker, actie: `website_${handeling}`, tabel: 'website', id: projectId, oud: { versie: w?.actief_versie ?? null }, nieuw: { versie: pub.versie } });
+  // VP 21: een herziening van een openbare website loopt via vrijgave, concept en publicatieversie, die de
+  // projectstatus elk verder zetten (klaar_voor_productie, interne_review, publicatiecontrole). Na het activeren
+  // (of terugzetten) van een publiceerbare versie op een openbare website is het project weer 'live'.
+  if (w?.openbaar) await c.query("UPDATE project SET status = 'live', gewijzigd_op = now() WHERE id = $1", [projectId]);
   // Pas na de databasewijziging op schijf; mislukt dat, dan draait de transactie terug.
   zetActief(p.slug, pub.versie);
   return { website: await leesWebsite(c, projectId) };

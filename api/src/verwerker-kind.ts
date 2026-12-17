@@ -17,7 +17,7 @@ import { kiesbaarAlsOpeningsbeeld, nietBlokkerendVoorIntern } from './fasen.ts';
 import { generatorCommit, generatorVersie, sharp, valideerManifest } from './generator.ts';
 import { leesBouwstap, voortgangRegel, type Gebeurtenis } from './voortgang.ts';
 import { alleBestanden, siteVingerafdruk, vergelijkSites } from './sitevergelijking.ts';
-import { linkSync, statSync } from 'node:fs';
+import { chmodSync, linkSync, statSync } from 'node:fs';
 
 /** Voortgang naar de verwerker (stderr, regel '##voortgang {json}'); stdout blijft alleen het resultaat. */
 const meld = (g: Gebeurtenis) => { process.stderr.write(voortgangRegel(g)); };
@@ -227,6 +227,11 @@ async function publicatie(p: Publicatie) {
   cpSync(p.site, p.doel, { recursive: true });
   const site_vingerafdruk = siteVingerafdruk(p.doel);
   if (site_vingerafdruk !== siteVingerafdruk(p.site)) throw new Error('kopie naar de websitemap is niet gelijk aan de gebouwde site');
+  // VP 13: de webserver (andere gebruiker) moet alles kunnen lezen. Normaliseren en daarna controleren; een
+  // onleesbaar bestand blokkeert de publicatieversie (nooit meer een kapot logo na het activeren).
+  normaliseerRechten(p.doel);
+  const onleesbaar = alleBestanden(p.doel).filter((f) => (statSync(join(p.doel, f)).mode & 0o004) === 0);
+  if (onleesbaar.length) throw new Error(`niet leesbaar voor de webserver: ${onleesbaar.slice(0, 3).join(', ')}`);
   const omvang = alleBestanden(p.doel).reduce((n, f) => n + statSync(join(p.doel, f)).size, 0);
   // De gebouwde site staat nu in de websitemap; de kopie in de studio-opslag is overbodig.
   rmSync(p.site, { recursive: true, force: true });
@@ -315,3 +320,13 @@ async function main() {
 }
 
 main().catch((e) => { process.stderr.write(String(e?.stack ?? e)); process.exit(1); });
+
+/** Openbare rechten voor een websitemap: bestanden 0644, mappen 0755 (VP 13). */
+function normaliseerRechten(map: string) {
+  chmodSync(map, 0o755);
+  for (const e of readdirSync(map, { withFileTypes: true })) {
+    const pad = join(map, e.name);
+    if (e.isDirectory()) normaliseerRechten(pad);
+    else if (e.isFile()) chmodSync(pad, 0o644);
+  }
+}
