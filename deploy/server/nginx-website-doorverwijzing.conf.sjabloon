@@ -1,0 +1,14 @@
+# Oude domeinnaam {{OUD}} → permanente doorverwijzing naar {{NIEUW}} (inclusief www en subpagina's).
+# Gemaakt door deploy/server/website-doorverwijzen.sh: niet met de hand wijzigen. Terugdraaien: website-koppelen.sh {{OUD}} <slug>.
+# Het origincertificaat van {{OUD}} blijft in gebruik (Cloudflare Full strict); de websitebestanden blijven staan.
+server {
+  listen 443 ssl http2;
+  listen [::]:443 ssl http2;
+  server_name {{OUD}} www.{{OUD}};
+  ssl_certificate     /etc/ssl/websites/{{OUD}}/origin.pem;
+  ssl_certificate_key /etc/ssl/websites/{{OUD}}/origin.key;
+  access_log /var/log/nginx/website-{{OUD}}.access.log;
+  error_log  /var/log/nginx/website-{{OUD}}.error.log warn;
+  add_header Strict-Transport-Security "max-age=31536000" always;
+  location / { return 301 https://{{NIEUW}}$request_uri; }
+}
